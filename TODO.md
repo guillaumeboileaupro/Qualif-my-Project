@@ -1,0 +1,19 @@
+# Suivi V1
+
+- [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
+- [ ] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git.
+- [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge.
+- [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill.
+- [ ] T05 - Détection déterministe multi-langage, plan et approbation unique.
+- [ ] T06 - Isolation Docker, réseau, ressources, versions, nettoyage et tests négatifs.
+- [ ] T07 - Adaptateur Python et fixture de qualification.
+- [ ] T08 - Adaptateur JS/TS et fixture de qualification.
+- [ ] T09 - Adaptateur Rust et fixture de qualification.
+- [ ] T10 - Quatre axes, traçabilité, statuts, priorisation par risque et limites.
+- [ ] T11 - Claude/Codex/Ollama optionnels, cache, quotas, fallback et reprise.
+- [ ] T12 - Tests indépendants, mutation ciblée, PR de tests/corrections facultatives.
+- [ ] T13 - Dashboard local style Forge bleu clair, CLI Linux légère.
+- [ ] T14 - Exports, ZIP autonome, vérification et purge.
+- [ ] T15 - Recette multi-tech, documentation install/start Docker, release.
+
+Chaque tâche exige les critères du DEV_PLAN.md, preuves de tests, CI verte, PR revue et fusionnée. Aucun item coché sur simple déclaration. Aucun seuil arbitraire de couverture. Les choix non validés restent ouverts.
