@@ -2,7 +2,7 @@
 
 Date : 2026-12-02. Poste de développement Linux (noyau 6.8), Docker 29.9.3 rootful, cgroup v2, AppArmor et seccomp actifs. Toutes les preuves ci-dessous ont été exécutées sur ce poste ; ce qui n'a pas été exécuté est marqué **non vérifié**.
 
-Conclusion : les quatre volets sont faisables sans API facturée à l'usage. Huit décisions restent à valider (section 6) avant T02.
+Conclusion : les quatre volets sont faisables sans API facturée à l'usage. Décisions D1-D8 validées par le propriétaire le 2026-12-02 (section 6).
 
 ## 1. CLI IA par abonnement
 
@@ -25,7 +25,7 @@ Constats :
 
 ## 2. Runner Docker
 
-Script reproductible : [`scripts/t01-isolation-check.sh`](../scripts/t01-isolation-check.sh), image locale `python@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df`. Résultat : 9/9 PASS.
+Script reproductible : [`scripts/t01-isolation-check.sh`](../scripts/t01-isolation-check.sh), image locale `python@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df`. Image par défaut épinglée par digest, `--pull=never` (aucun téléchargement implicite ; image absente = code 2). Chaque refus est prouvé par son code de sortie exact et son message ; les codes 124-127 (erreur Docker, délai, commande introuvable) sont des FAIL. Le délai exige un conteneur réellement démarré (`docker inspect`). Résultat : 9/9 PASS. Contre-épreuve : un faux `docker` renvoyant 125 donne 9/9 FAIL.
 
 Options : `--network none --read-only --tmpfs /work,/tmp (taille bornée) --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --memory-swap 256m --cpus 1`, source montée `:ro`.
 
@@ -38,7 +38,7 @@ Options : `--network none --read-only --tmpfs /work,/tmp (taille bornée) --user
 | Utilisateur | uid 65534 (non-root) |
 | Capabilities effectives | `CapEff: 0000000000000000` |
 | Fork bomb bornée (200 processus, limite 64) | `can't fork`, rc 2 |
-| Allocation de 512 Mio (limite 256 Mio) | tué OOM, rc 137 |
+| Allocation de 512 Mio (limite 256 Mio) | tué, rc 137 (cause OOM non inspectée : le conteneur est supprimé par `--rm`) |
 | Délai | `docker kill` puis suppression, aucun conteneur restant |
 
 Contre-épreuve : sans durcissement, les contrôles `root` et `caps` détectent bien un conteneur root avec des capabilities.
@@ -108,11 +108,13 @@ Teintes dérivées du bleu (même teinte et même saturation, luminosité seule 
 
 Recommandation : même pile que Forge, sans framework. Pages statiques servies par Axum, tokens de Forge copiés puis surchargés (accent bleu, `--radius-*: 0`, monospace partout). Le thème sombre est à dériver dans T13. JetBrains Mono (licence OFL) doit être embarquée localement en woff2 si elle est retenue : aucune ressource distante.
 
-## 6. Décisions à valider
+## 6. Décisions validées (2026-12-02)
 
-| # | Décision | Proposition |
+Le propriétaire a validé les propositions D1-D8 telles qu'écrites ci-dessous ; pour D1, il confirme que l'usage automatisé des CLI est compatible avec ses abonnements.
+
+| # | Décision | Retenu |
 |---|---|---|
-| D1 | Usage automatisé des CLI conforme aux conditions des abonnements Claude et ChatGPT | à confirmer par le propriétaire ; sinon mode déterministe seul |
+| D1 | Usage automatisé des CLI conforme aux conditions des abonnements Claude et ChatGPT | confirmé par le propriétaire ; repli : mode déterministe seul |
 | D2 | Passerelle hôte `qmp-gateway` sur socket Unix, opérations typées | adopter ; ajouter la crate à T02 et l'implémentation à T04, T06 et T11 |
 | D3 | Application en conteneur (spécification) ou native sur l'hôte | garder le conteneur pour respecter F12 ; native en repli si le coût est trop élevé |
 | D4 | Frontend natif sans framework, tokens Forge surchargés | adopter |
