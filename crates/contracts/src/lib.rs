@@ -52,6 +52,25 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
     ]
 }
 
+/// Validateur d'un schéma publié, tel qu'appliqué en entrée de l'API et de la passerelle.
+///
+/// Les `format` (`uuid`, ...) sont vérifiés : en JSON Schema 2020-12 ils ne sont sinon que des
+/// annotations, et le contrat publié ne serait pas celui réellement appliqué. Les tests de contrat
+/// utilisent ce même validateur.
+///
+/// # Errors
+/// Schéma inconnu ou non compilable.
+pub fn validator(name: &str) -> Result<jsonschema::Validator, String> {
+    let (_, schema) = all_schemas()
+        .into_iter()
+        .find(|(n, _)| *n == name)
+        .ok_or_else(|| format!("schema inconnu : {name}"))?;
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(schema.as_value())
+        .map_err(|e| format!("schema {name} non compilable : {e}"))
+}
+
 /// Sérialisation canonique d'un schéma (JSON indenté, saut de ligne final).
 ///
 /// # Errors

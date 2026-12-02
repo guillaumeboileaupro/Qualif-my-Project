@@ -75,12 +75,7 @@ impl<'a> Call<'a> {
 }
 
 fn assert_api_error(body: &Value, code: &str) {
-    let (_, schema) = qmp_contracts::all_schemas()
-        .into_iter()
-        .find(|(n, _)| *n == "api-error")
-        .unwrap_or_else(|| panic!("schema api-error"));
-    let validator =
-        jsonschema::draft202012::new(schema.as_value()).unwrap_or_else(|e| panic!("{e}"));
+    let validator = qmp_contracts::validator("api-error").unwrap_or_else(|e| panic!("{e}"));
     assert!(
         validator.is_valid(body),
         "erreur non conforme au schema : {body}"
@@ -213,6 +208,26 @@ async fn schema_violation_lists_fields_without_echoing_values() {
         "{body}"
     );
     assert!(!body.to_string().contains("SECRET"), "{body}");
+}
+
+#[tokio::test]
+async fn malformed_or_non_canonical_uuid_is_a_schema_violation() {
+    for id in [
+        "1",
+        "0b6f4a8e3c1d4f6a9b2e7d5c8a1f2e3b",
+        "urn:uuid:0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b",
+    ] {
+        let body = format!(
+            r#"{{"project_id":"{id}","commit_sha":"{SHA}","scope":{{"mode":"automatic"}}}}"#
+        );
+        let (status, body) = Call::new(Method::POST, "/v1/campaigns")
+            .json(&body)
+            .send()
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{id}");
+        assert_api_error(&body, "schema_violation");
+        assert_eq!(body["fields"], serde_json::json!(["/project_id"]), "{id}");
+    }
 }
 
 #[tokio::test]

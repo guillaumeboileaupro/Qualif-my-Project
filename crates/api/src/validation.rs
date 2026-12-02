@@ -13,10 +13,12 @@ use crate::Failure;
 static VALIDATORS: LazyLock<HashMap<&'static str, jsonschema::Validator>> = LazyLock::new(|| {
     qmp_contracts::all_schemas()
         .into_iter()
-        .filter_map(|(name, schema)| {
-            jsonschema::draft202012::new(schema.as_value())
-                .ok()
-                .map(|v| (name, v))
+        .filter_map(|(name, _)| match qmp_contracts::validator(name) {
+            Ok(v) => Some((name, v)),
+            Err(error) => {
+                tracing::error!(%error, "schema non compilable");
+                None
+            }
         })
         .collect()
 });

@@ -24,12 +24,8 @@ pub enum DecodeError {
     SchemaUnavailable,
 }
 
-static VALIDATOR: LazyLock<Option<jsonschema::Validator>> = LazyLock::new(|| {
-    qmp_contracts::all_schemas()
-        .into_iter()
-        .find(|(name, _)| *name == "gateway-request")
-        .and_then(|(_, schema)| jsonschema::draft202012::new(schema.as_value()).ok())
-});
+static VALIDATOR: LazyLock<Option<jsonschema::Validator>> =
+    LazyLock::new(|| qmp_contracts::validator("gateway-request").ok());
 
 /// Décode et valide une requête.
 ///
@@ -91,6 +87,25 @@ mod tests {
             decode_request(exec.as_bytes()),
             Err(DecodeError::SchemaViolation(_))
         ));
+    }
+
+    #[test]
+    fn rejects_non_canonical_uuid_by_schema() {
+        for id in [
+            "0b6f4a8e3c1d4f6a9b2e7d5c8a1f2e3b",
+            "urn:uuid:0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b",
+        ] {
+            let req = KILL.replace("0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b", id);
+            // Erreur rapportée sur `/operation` (oneOf des opérations), avant le typage Rust
+            // qui, lui, accepterait ces formes.
+            assert!(
+                matches!(
+                    decode_request(req.as_bytes()),
+                    Err(DecodeError::SchemaViolation(_))
+                ),
+                "{id}"
+            );
+        }
     }
 
     #[test]

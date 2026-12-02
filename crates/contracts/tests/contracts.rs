@@ -11,14 +11,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn validator(name: &str) -> jsonschema::Validator {
-    let (_, schema) = all_schemas()
-        .into_iter()
-        .find(|(n, _)| *n == name)
-        .unwrap_or_else(|| panic!("schema inconnu : {name}"));
-    jsonschema::draft202012::options()
-        .should_validate_formats(true)
-        .build(schema.as_value())
-        .unwrap_or_else(|e| panic!("schema {name} non compilable : {e}"))
+    qmp_contracts::validator(name).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn fixtures(kind: &str) -> Vec<(String, String, Value)> {
@@ -121,7 +114,9 @@ fn invalid_fixtures_are_rejected_by_schema() {
 fn invalid_fixtures_are_rejected_by_types_where_expressible() {
     // Limites portées uniquement par le schéma (bornes numériques, tailles de listes) :
     // le schéma est obligatoire en entrée de l'API et de la passerelle.
-    const SCHEMA_ONLY: [&str; 3] = [
+    // Le type `Uuid` accepte aussi les formes sans tirets ou `urn:uuid:` : seul le schéma les refuse.
+    const SCHEMA_ONLY: [&str; 4] = [
+        "create-campaign-request.uuid-simple.json",
         "submit-documents-request.empty.json",
         "gateway-request.limits-over-cap.json",
         "gateway-request.version-2.json",

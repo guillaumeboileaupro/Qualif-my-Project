@@ -20,7 +20,6 @@ uuid.workspace = true
 tokio.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
-jsonschema.workspace = true
 
 [lints]
 workspace = true
