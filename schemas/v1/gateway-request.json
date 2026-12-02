@@ -1,0 +1,249 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/gateway-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatewayRequest",
+  "description": "Enveloppe d'une requête.",
+  "type": "object",
+  "properties": {
+    "operation": {
+      "$ref": "#/$defs/GatewayOperation"
+    },
+    "protocol_version": {
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "operation"
+  ],
+  "$defs": {
+    "AiProvider": {
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "ollama"
+      ]
+    },
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "GatewayOperation": {
+      "description": "Opérations autorisées.",
+      "oneOf": [
+        {
+          "description": "Résout une référence en SHA exact (et l'identifiant numérique GitHub si disponible).",
+          "type": "object",
+          "properties": {
+            "git_ref": {
+              "$ref": "#/$defs/GitRef"
+            },
+            "op": {
+              "type": "string",
+              "const": "git_resolve"
+            },
+            "repo": {
+              "$ref": "#/$defs/RepoSlug"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "repo",
+            "git_ref"
+          ]
+        },
+        {
+          "description": "Extrait l'instantané d'un SHA (`git archive`) dans l'espace de la campagne.",
+          "type": "object",
+          "properties": {
+            "campaign_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "commit_sha": {
+              "$ref": "#/$defs/CommitSha"
+            },
+            "op": {
+              "type": "string",
+              "const": "git_snapshot"
+            },
+            "repo": {
+              "$ref": "#/$defs/RepoSlug"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "campaign_id",
+            "repo",
+            "commit_sha"
+          ]
+        },
+        {
+          "description": "Lance une étape en conteneur durci, hors réseau ; durcissement non paramétrable.",
+          "type": "object",
+          "properties": {
+            "campaign_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "image": {
+              "$ref": "#/$defs/ImageDigest"
+            },
+            "limits": {
+              "$ref": "#/$defs/ResourceLimits"
+            },
+            "op": {
+              "type": "string",
+              "const": "runner_start"
+            },
+            "step": {
+              "$ref": "#/$defs/StepId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "campaign_id",
+            "image",
+            "step",
+            "limits"
+          ]
+        },
+        {
+          "description": "Arrête et supprime les conteneurs étiquetés pour la campagne.",
+          "type": "object",
+          "properties": {
+            "campaign_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "op": {
+              "type": "string",
+              "const": "runner_kill"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "campaign_id"
+          ]
+        },
+        {
+          "description": "Appelle une CLI IA par abonnement, environnement expurgé, sortie validée par schéma.",
+          "type": "object",
+          "properties": {
+            "campaign_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "op": {
+              "type": "string",
+              "const": "ai_invoke"
+            },
+            "output_schema": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "prompt": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider": {
+              "$ref": "#/$defs/AiProvider"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "campaign_id",
+            "provider",
+            "prompt",
+            "output_schema"
+          ]
+        }
+      ]
+    },
+    "GitRef": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "pattern": "^(?!.*\\.\\.)(?!.*//)(?!.*/\\.)(?!.*[/.]$)(?!.*\\.[Ll][Oo][Cc][Kk]$)(?!@$)[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
+    },
+    "ImageDigest": {
+      "type": "string",
+      "maxLength": 327,
+      "minLength": 73,
+      "pattern": "^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$"
+    },
+    "RepoSlug": {
+      "type": "string",
+      "maxLength": 140,
+      "minLength": 3,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "ResourceLimits": {
+      "description": "Limites demandées ; la passerelle applique en plus ses propres plafonds.",
+      "type": "object",
+      "properties": {
+        "cpu_millis": {
+          "description": "Millièmes de CPU.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 8000,
+          "minimum": 100
+        },
+        "memory_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16384,
+          "minimum": 64
+        },
+        "pids": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4096,
+          "minimum": 16
+        },
+        "scratch_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16384,
+          "minimum": 16
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 21600,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cpu_millis",
+        "memory_mib",
+        "pids",
+        "timeout_seconds",
+        "scratch_mib"
+      ]
+    },
+    "StepId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    }
+  }
+}

@@ -1,0 +1,219 @@
+//! DTO de l'API REST locale v1 (ARCHITECTURE.md, « Contrats REST proposés »).
+
+use std::collections::BTreeSet;
+
+use qmp_domain::{
+    Axis, CampaignState, CommitSha, DocumentKind, GitRef, InvalidValue, RelativeDocPath, RepoSlug,
+    SubmittedProvenance,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Nombre maximal de documents par requête d'ingestion.
+pub const MAX_DOCUMENTS: usize = 200;
+/// Taille maximale du contenu d'un document (caractères).
+pub const MAX_DOCUMENT_CHARS: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ProjectId(pub Uuid);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct CampaignId(pub Uuid);
+
+/// Origine du dépôt à qualifier (F01).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProjectSource {
+    /// Dépôt GitHub `owner/repo`, résolu par la passerelle hôte avec les identifiants de l'hôte.
+    Github { repo: RepoSlug },
+    /// Dépôt local. Le chemin est vérifié par la passerelle contre les racines autorisées de l'hôte.
+    Local { path: LocalRepoPath },
+}
+
+/// Chemin absolu et normalisé d'un dépôt local. La passerelle vérifie en plus qu'il se trouve
+/// sous une racine autorisée et résout les liens symboliques avant tout accès.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct LocalRepoPath(String);
+
+qmp_domain::string_schema!(
+    LocalRepoPath,
+    r"^(/(?!\.{1,2}(/|$))[^/\x00-\x1f\x7f-\x9f]+)+$",
+    2,
+    4096
+);
+
+impl TryFrom<String> for LocalRepoPath {
+    type Error = InvalidValue;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let ok = (2..=4096).contains(&value.len())
+            && value.starts_with('/')
+            && !value.chars().any(char::is_control)
+            && value[1..]
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != "..");
+        if ok {
+            Ok(Self(value))
+        } else {
+            Err(InvalidValue::new("path", "chemin absolu normalise attendu"))
+        }
+    }
+}
+
+impl From<LocalRepoPath> for String {
+    fn from(value: LocalRepoPath) -> Self {
+        value.0
+    }
+}
+
+/// `POST /v1/projects`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterProjectRequest {
+    pub source: ProjectSource,
+    /// Référence à figer en SHA lors de la création d'une campagne.
+    pub git_ref: GitRef,
+}
+
+/// Projet enregistré.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub id: ProjectId,
+    pub source: ProjectSource,
+    pub git_ref: GitRef,
+    /// Identifiant numérique GitHub, si résolu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_id: Option<u64>,
+}
+
+/// Document transmis par un skill (F02).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubmittedDocument {
+    pub path: RelativeDocPath,
+    pub kind: DocumentKind,
+    /// `validated` est refusé : seule l'application valide un document.
+    pub provenance: SubmittedProvenance,
+    #[schemars(length(max = 1_048_576))]
+    pub content: String,
+}
+
+/// `POST /v1/projects/{id}/documents`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitDocumentsRequest {
+    pub commit_sha: CommitSha,
+    #[schemars(length(min = 1, max = 200))]
+    pub documents: Vec<SubmittedDocument>,
+}
+
+/// Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CampaignScope {
+    /// Variante struct (et non unitaire) pour que `deny_unknown_fields` refuse un `axes` parasite.
+    Automatic {},
+    Custom {
+        axes: AxisSet,
+    },
+}
+
+/// Ensemble d'axes non vide et sans doublon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Axis>", into = "Vec<Axis>")]
+pub struct AxisSet(BTreeSet<Axis>);
+
+impl AxisSet {
+    #[must_use]
+    pub const fn axes(&self) -> &BTreeSet<Axis> {
+        &self.0
+    }
+}
+
+impl TryFrom<Vec<Axis>> for AxisSet {
+    type Error = InvalidValue;
+    fn try_from(value: Vec<Axis>) -> Result<Self, Self::Error> {
+        let len = value.len();
+        let set: BTreeSet<Axis> = value.into_iter().collect();
+        if set.is_empty() || set.len() != len {
+            Err(InvalidValue::new("axes", "au moins un axe, sans doublon"))
+        } else {
+            Ok(Self(set))
+        }
+    }
+}
+
+impl From<AxisSet> for Vec<Axis> {
+    fn from(value: AxisSet) -> Self {
+        value.0.into_iter().collect()
+    }
+}
+
+impl JsonSchema for AxisSet {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AxisSet".into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let item = generator.subschema_for::<Axis>();
+        schemars::json_schema!({ "type": "array", "items": item, "minItems": 1, "uniqueItems": true })
+    }
+}
+
+/// `POST /v1/campaigns` : prépare un plan ; rien ne s'exécute avant approbation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateCampaignRequest {
+    pub project_id: ProjectId,
+    pub commit_sha: CommitSha,
+    pub scope: CampaignScope,
+}
+
+/// État public d'une campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Campaign {
+    pub id: CampaignId,
+    pub project_id: ProjectId,
+    pub commit_sha: CommitSha,
+    pub scope: CampaignScope,
+    pub state: CampaignState,
+}
+
+/// Codes d'erreur stables de l'API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Unauthorized,
+    ForbiddenOrigin,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    MalformedJson,
+    SchemaViolation,
+    InvalidValue,
+    NotFound,
+    NotImplemented,
+    Internal,
+}
+
+/// Corps d'erreur. `message` ne reprend jamais le contenu soumis (pas d'écho de secrets).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApiError {
+    pub code: ErrorCode,
+    pub message: String,
+    /// Pointeurs JSON (RFC 6901) des champs fautifs, sans leurs valeurs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+}
+
+/// `GET /v1/health`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Health {
+    pub status: String,
+    pub api_version: String,
+}

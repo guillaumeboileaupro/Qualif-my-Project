@@ -1,0 +1,20 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/health.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Health",
+  "description": "`GET /v1/health`",
+  "type": "object",
+  "properties": {
+    "api_version": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "api_version"
+  ]
+}

@@ -1,7 +1,7 @@
 # Suivi V1
 
 - [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
-- [ ] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git.
+- [ ] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git. En revue ; reste : protection de branche `main` à activer par le propriétaire.
 - [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge.
 - [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill.
 - [ ] T05 - Détection déterministe multi-langage, plan et approbation unique.

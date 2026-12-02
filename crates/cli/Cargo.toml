@@ -1,0 +1,17 @@
+[package]
+name = "qmp-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "qmp"
+path = "src/main.rs"
+
+[dependencies]
+qmp-contracts.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

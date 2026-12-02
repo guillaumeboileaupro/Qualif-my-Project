@@ -1,0 +1,87 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/submit-documents-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SubmitDocumentsRequest",
+  "description": "`POST /v1/projects/{id}/documents`",
+  "type": "object",
+  "properties": {
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SubmittedDocument"
+      },
+      "maxItems": 200,
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "commit_sha",
+    "documents"
+  ],
+  "$defs": {
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "DocumentKind": {
+      "description": "Nature d'un document transmis.",
+      "type": "string",
+      "enum": [
+        "specification",
+        "agents",
+        "architecture",
+        "readme",
+        "build_test",
+        "security",
+        "other"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "SubmittedDocument": {
+      "description": "Document transmis par un skill (F02).",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "kind": {
+          "$ref": "#/$defs/DocumentKind"
+        },
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        },
+        "provenance": {
+          "description": "`validated` est refusé : seule l'application valide un document.",
+          "$ref": "#/$defs/SubmittedProvenance"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "kind",
+        "provenance",
+        "content"
+      ]
+    },
+    "SubmittedProvenance": {
+      "description": "Provenance qu'un émetteur externe (skill) a le droit de déclarer.\n`validated` est exclu : seule l'application, sur décision de l'utilisateur, valide un document.",
+      "type": "string",
+      "enum": [
+        "documented",
+        "inferred"
+      ]
+    }
+  }
+}

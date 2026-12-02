@@ -1,0 +1,1 @@
+{"protocol_version":1,"operation":{"op":"runner_start","campaign_id":"0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b","image":"python@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df","step":"pytest","limits":{"cpu_millis":1000,"memory_mib":256,"pids":64,"timeout_seconds":600,"scratch_mib":64}}}
