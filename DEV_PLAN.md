@@ -20,7 +20,7 @@ Estimations indicatives en heures de travail effectif d'agent avec validation hu
 | T14 | Exports HTML/JSON/PDF/JUnit/SARIF, ZIP et purge | T10,T12 | Claude Code | 5-8 | exports valides, manifeste et vérification |
 | T15 | Recette bout en bout, installation Docker, release | T11-T14 | Codex | 5-8 | matrice de recette et limites publiées |
 
-Total indicatif : 63-98 heures-agent. Estimation à recalibrer après T01 ; ne pas confondre avec délai calendaire. T07-T09 peuvent avancer indépendamment après T06, sans modifications concurrentes des mêmes fichiers.
+Total indicatif : 63-98 heures-agent. Recalibrage T01 : passerelle hôte +4-6 h (T04, T06, T11), soit 67-104 heures-agent si D2 est adoptée ; ne pas confondre avec délai calendaire. T07-T09 peuvent avancer indépendamment après T06, sans modifications concurrentes des mêmes fichiers.
 
 ## Jalons
 - v0.1 : qualification déterministe multi-tech, isolation, preuves.

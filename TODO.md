@@ -1,6 +1,6 @@
 # Suivi V1
 
-- [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
+- [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts. Rapport : [docs/T01-faisabilite.md](docs/T01-faisabilite.md), en revue ; décisions D1-D8 à valider.
 - [ ] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git.
 - [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge.
 - [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill.
