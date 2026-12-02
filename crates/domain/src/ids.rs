@@ -153,7 +153,14 @@ impl From<ImageDigest> for String {
 #[serde(try_from = "String", into = "String")]
 pub struct GitRef(String);
 
-crate::string_schema!(GitRef, r"^[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$", 1, 255);
+// Mêmes règles que `TryFrom` : les assertions négatives excluent `..`, `//`, `/.`, une fin en
+// `/` ou `.`, l'extension `.lock` (casse ignorée) et `@` seul. `@{` est exclu par le jeu de caractères.
+crate::string_schema!(
+    GitRef,
+    r"^(?!.*\.\.)(?!.*//)(?!.*/\.)(?!.*[/.]$)(?!.*\.[Ll][Oo][Cc][Kk]$)(?!@$)[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$",
+    1,
+    255
+);
 
 impl TryFrom<String> for GitRef {
     type Error = InvalidValue;

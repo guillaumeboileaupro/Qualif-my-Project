@@ -9,10 +9,11 @@ use crate::InvalidValue;
 #[serde(try_from = "String", into = "String")]
 pub struct RelativeDocPath(String);
 
-// Les segments `.` et `..` sont exclus par l'assertion négative de chaque segment.
+// Les segments `.` et `..` sont exclus par l'assertion négative de chaque segment ; les caractères
+// de contrôle exclus sont ceux de `char::is_control` (U+0000-U+001F, U+007F-U+009F).
 crate::string_schema!(
     RelativeDocPath,
-    r"^(?!\.{1,2}(/|$))[^/\\\x00-\x1f\x7f]+(/(?!\.{1,2}(/|$))[^/\\\x00-\x1f\x7f]+)*$",
+    r"^(?!\.{1,2}(/|$))[^/\\\x00-\x1f\x7f-\x9f]+(/(?!\.{1,2}(/|$))[^/\\\x00-\x1f\x7f-\x9f]+)*$",
     1,
     1024
 );

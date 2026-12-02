@@ -180,7 +180,7 @@
       "type": "string",
       "maxLength": 255,
       "minLength": 1,
-      "pattern": "^[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
+      "pattern": "^(?!.*\\.\\.)(?!.*//)(?!.*/\\.)(?!.*[/.]$)(?!.*\\.[Ll][Oo][Cc][Kk]$)(?!@$)[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
     },
     "ImageDigest": {
       "type": "string",

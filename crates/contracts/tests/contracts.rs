@@ -131,3 +131,112 @@ fn invalid_fixtures_are_rejected_by_types_where_expressible() {
         );
     }
 }
+
+/// Les motifs publiés et les `TryFrom` des types appliquent exactement les mêmes règles : un client
+/// qui valide avec le schéma n'a pas de refus surprise côté serveur, et inversement.
+fn assert_pattern_matches_type<T>(cases: &[&str], type_accepts: impl Fn(String) -> bool)
+where
+    T: schemars::JsonSchema,
+{
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<T>();
+    let validator = jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(schema.as_value())
+        .unwrap_or_else(|e| panic!("{e}"));
+    for case in cases {
+        assert_eq!(
+            validator.is_valid(&Value::from(*case)),
+            type_accepts((*case).to_owned()),
+            "schema et type divergent sur {case:?}"
+        );
+    }
+}
+
+#[test]
+fn git_ref_schema_matches_type() {
+    use qmp_domain::GitRef;
+    assert_pattern_matches_type::<GitRef>(
+        &[
+            "main",
+            "feat/t02-x",
+            "v1.2.3",
+            "refs/heads/main",
+            "460bbbb",
+            "a@b",
+            "@x",
+            "a.locked",
+            "",
+            "-x",
+            ".x",
+            "/a",
+            "a/",
+            "a.",
+            "a..b",
+            "a//b",
+            "a/.b",
+            "x.lock",
+            "a/b.LOCK",
+            "@",
+            "a@{0}",
+            "a b",
+            "a~1",
+            "a^",
+            "a:b",
+            "a\\b",
+            "a\nb",
+        ],
+        |s| GitRef::try_from(s).is_ok(),
+    );
+}
+
+#[test]
+fn document_path_schema_matches_type() {
+    use qmp_domain::RelativeDocPath;
+    assert_pattern_matches_type::<RelativeDocPath>(
+        &[
+            "README.md",
+            "docs/a.md",
+            ".github/ci.yml",
+            "a b/c.md",
+            "..a/b",
+            "a/...",
+            "",
+            "/etc/passwd",
+            "../x",
+            "a/./b",
+            "a//b",
+            "a/",
+            "a\\b",
+            "a\u{0}b",
+            "a\nb",
+            "a\u{7f}b",
+            "a\u{85}b",
+            "a\u{9f}b",
+        ],
+        |s| RelativeDocPath::try_from(s).is_ok(),
+    );
+}
+
+#[test]
+fn local_repo_path_schema_matches_type() {
+    use qmp_contracts::api::LocalRepoPath;
+    assert_pattern_matches_type::<LocalRepoPath>(
+        &[
+            "/home/u/repo",
+            "/a",
+            "/a b/c",
+            "/",
+            "a/b",
+            "/a/",
+            "/a//b",
+            "/a/../b",
+            "/a/.",
+            "/a\u{85}b",
+            "/a\nb",
+            "/a\u{a0}b",
+        ],
+        |s| LocalRepoPath::try_from(s).is_ok(),
+    );
+}

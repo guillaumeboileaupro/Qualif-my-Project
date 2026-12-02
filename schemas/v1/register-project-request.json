@@ -23,13 +23,13 @@
       "type": "string",
       "maxLength": 255,
       "minLength": 1,
-      "pattern": "^[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
+      "pattern": "^(?!.*\\.\\.)(?!.*//)(?!.*/\\.)(?!.*[/.]$)(?!.*\\.[Ll][Oo][Cc][Kk]$)(?!@$)[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
     },
     "LocalRepoPath": {
       "type": "string",
       "maxLength": 4096,
       "minLength": 2,
-      "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f]+)+$"
+      "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
     },
     "ProjectSource": {
       "description": "Origine du dépôt à qualifier (F01).",

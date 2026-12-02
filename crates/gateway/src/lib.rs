@@ -60,6 +60,11 @@ mod tests {
     const KILL: &str = r#"{"protocol_version":1,"operation":{"op":"runner_kill","campaign_id":"0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b"}}"#;
 
     #[test]
+    fn gateway_schema_compiles() {
+        assert!(VALIDATOR.is_some());
+    }
+
+    #[test]
     fn accepts_a_typed_operation() {
         assert!(decode_request(KILL.as_bytes()).is_ok());
     }

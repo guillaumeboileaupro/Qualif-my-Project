@@ -41,7 +41,7 @@ pub struct LocalRepoPath(String);
 
 qmp_domain::string_schema!(
     LocalRepoPath,
-    r"^(/(?!\.{1,2}(/|$))[^/\x00-\x1f\x7f]+)+$",
+    r"^(/(?!\.{1,2}(/|$))[^/\x00-\x1f\x7f-\x9f]+)+$",
     2,
     4096
 );

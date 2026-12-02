@@ -10,18 +10,22 @@ use serde::de::DeserializeOwned;
 
 use crate::Failure;
 
-static VALIDATORS: LazyLock<HashMap<&'static str, jsonschema::Validator>> = LazyLock::new(|| {
+type Validators = HashMap<&'static str, jsonschema::Validator>;
+
+/// Tous les schémas compilés une fois. Une erreur est conservée pour que [`ensure_ready`]
+/// la remonte au démarrage, au lieu d'un 500 découvert à la première requête.
+static VALIDATORS: LazyLock<Result<Validators, String>> = LazyLock::new(|| {
     qmp_contracts::all_schemas()
         .into_iter()
-        .filter_map(|(name, _)| match qmp_contracts::validator(name) {
-            Ok(v) => Some((name, v)),
-            Err(error) => {
-                tracing::error!(%error, "schema non compilable");
-                None
-            }
-        })
+        .map(|(name, _)| qmp_contracts::validator(name).map(|v| (name, v)))
         .collect()
 });
+
+/// # Errors
+/// Premier schéma inconnu ou non compilable.
+pub fn ensure_ready() -> Result<(), String> {
+    VALIDATORS.as_ref().map(|_| ()).map_err(Clone::clone)
+}
 
 fn is_json(headers: &HeaderMap) -> bool {
     headers
@@ -67,14 +71,18 @@ pub fn parse<T: DeserializeOwned>(
             "JSON invalide",
         )
     })?;
-    let validator = VALIDATORS.get(schema).ok_or_else(|| {
-        tracing::error!(schema, "schema introuvable");
-        Failure::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            "erreur interne",
-        )
-    })?;
+    let validator = VALIDATORS
+        .as_ref()
+        .ok()
+        .and_then(|v| v.get(schema))
+        .ok_or_else(|| {
+            tracing::error!(schema, "schema introuvable");
+            Failure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "erreur interne",
+            )
+        })?;
     let mut fields: Vec<String> = validator
         .iter_errors(&value)
         .map(|e| e.instance_path().to_string())

@@ -21,12 +21,15 @@ fn app() -> Router {
         token,
         allowed_origins: vec![HeaderValue::from_static(DASHBOARD)],
     })
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 struct Call<'a> {
     method: Method,
     uri: &'a str,
     token: Option<&'a str>,
+    /// En-tête `Authorization` brut ; remplace `token` s'il est fourni.
+    authorization: Option<&'a str>,
     origin: Option<&'a str>,
     content_type: Option<&'a str>,
     body: Vec<u8>,
@@ -38,6 +41,7 @@ impl<'a> Call<'a> {
             method,
             uri,
             token: Some(TOKEN),
+            authorization: None,
             origin: None,
             content_type: Some("application/json"),
             body: Vec::new(),
@@ -49,7 +53,9 @@ impl<'a> Call<'a> {
     }
     async fn send(self) -> (StatusCode, Value) {
         let mut req = Request::builder().method(self.method).uri(self.uri);
-        if let Some(t) = self.token {
+        if let Some(raw) = self.authorization {
+            req = req.header(header::AUTHORIZATION, raw);
+        } else if let Some(t) = self.token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
         }
         if let Some(o) = self.origin {
@@ -111,6 +117,36 @@ async fn missing_or_wrong_token_is_rejected() {
         let (status, body) = call.send().await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{token:?}");
         assert_api_error(&body, "unauthorized");
+    }
+}
+
+#[tokio::test]
+async fn bearer_scheme_is_case_insensitive_other_schemes_are_rejected() {
+    for (scheme, expected) in [
+        ("Bearer", StatusCode::NOT_IMPLEMENTED),
+        ("bearer", StatusCode::NOT_IMPLEMENTED),
+        ("BEARER", StatusCode::NOT_IMPLEMENTED),
+        ("Basic", StatusCode::UNAUTHORIZED),
+        ("Bearer:", StatusCode::UNAUTHORIZED),
+    ] {
+        let raw = format!("{scheme} {TOKEN}");
+        let mut call = Call::new(Method::POST, "/v1/projects").json(&register_body("main"));
+        call.authorization = Some(&raw);
+        let (status, _) = call.send().await;
+        assert_eq!(status, expected, "{scheme}");
+    }
+}
+
+#[tokio::test]
+async fn git_ref_rules_are_enforced_by_the_published_schema() {
+    for git_ref in ["a..b", "x.lock", "a/", "a/.b", "@"] {
+        let (status, body) = Call::new(Method::POST, "/v1/projects")
+            .json(&register_body(git_ref))
+            .send()
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{git_ref}");
+        assert_api_error(&body, "schema_violation");
+        assert_eq!(body["fields"], serde_json::json!(["/git_ref"]), "{git_ref}");
     }
 }
 

@@ -67,7 +67,11 @@ pub struct ApiConfig {
 }
 
 /// Construit le routeur de l'API.
-pub fn router(config: ApiConfig) -> Router {
+///
+/// # Errors
+/// Un schéma publié ne compile pas : l'API refuse de démarrer plutôt que de répondre 500.
+pub fn router(config: ApiConfig) -> Result<Router, String> {
+    validation::ensure_ready()?;
     let config = Arc::new(config);
     let protected = Router::new()
         .route("/v1/projects", post(register_project))
@@ -90,11 +94,18 @@ pub fn router(config: ApiConfig) -> Router {
             require_token,
         ));
 
-    Router::new()
+    Ok(Router::new()
         .route("/v1/health", get(health))
         .merge(protected)
         .layer(middleware::from_fn_with_state(config, check_origin))
-        .layer(DefaultBodyLimit::max(MAX_API_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(MAX_API_BODY_BYTES)))
+}
+
+/// Jeton d'un en-tête `Authorization: Bearer <jeton>` ; le schéma est insensible à la casse
+/// (RFC 9110 §11.1).
+fn bearer_token(value: &[u8]) -> Option<&[u8]> {
+    let (scheme, token) = value.split_at_checked(7)?;
+    scheme.eq_ignore_ascii_case(b"bearer ").then_some(token)
 }
 
 async fn check_origin(
@@ -120,7 +131,7 @@ async fn require_token(
     let presented = request
         .headers()
         .get(header::AUTHORIZATION)
-        .and_then(|v| v.as_bytes().strip_prefix(b"Bearer "));
+        .and_then(|v| bearer_token(v.as_bytes()));
     match presented {
         Some(token) if config.token.matches(token) => Ok(next.run(request).await),
         _ => Err(Failure::new(
