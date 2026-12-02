@@ -17,4 +17,4 @@ Rust, Docker, SQLite, interface web locale style terminal bleu clair, CLI Linux 
 - [Suivi](TODO.md)
 
 ## Statut
-Cadrage initial proposé. Aucun moteur implémenté. Après validation et fusion de la PR documentaire, commencer T01 (faisabilité), puis suivre le plan. Aucun commit direct sur main ni push forcé.
+Cadrage fusionné. T01 (faisabilité) en revue : [rapport](docs/T01-faisabilite.md). Aucun moteur implémenté. Aucun commit direct sur main ni push forcé.
