@@ -1,0 +1,65 @@
+# Architecture
+
+Monolithe modulaire Rust, workspace Cargo. Backend Axum, Tokio, SQLx (SQLite), Serde/serde_json, Reqwest pour Ollama et HTTP autorisé, Clap, Tracing, Schemars/jsonschema, Thiserror. Versions à épingler après vérification. Frontend : audit Forge avant choix définitif, même identité graphique, bleu clair. Pas de microservices distribués.
+
+```mermaid
+flowchart TD
+ UI[Dashboard localhost] --> API[API Axum]
+ CLI[CLI Linux] --> API
+ SK[Skill agent] --> API
+ API --> CORE[Moteur de qualification]
+ CORE --> DB[(SQLite)]
+ CORE --> FS[Artefacts locaux]
+ CORE --> DET[Détection et registre]
+ CORE --> AI[Orchestrateur IA]
+ CORE --> RUN[Exécuteur isolé]
+ AI --> C[Claude Code / Codex via passerelle locale]
+ AI --> O[Ollama CPU]
+ RUN --> D[Conteneurs de campagne]
+ CORE --> REP[Rapports et ZIP]
+```
+
+## Modules proposés
+crates/domain (types et invariants), engine (planification, checkpoints, verdicts), adapters (détection et outils), runner (Docker), ai (fournisseurs et budgets), storage (SQLx et fichiers), api, cli ; frontend/, skills/, schemas/, tests/fixtures/, docs/. Une application principale et CLI légère, pas de duplication métier.
+
+## Frontière hôte / conteneurs
+Application dans Docker, port lié à 127.0.0.1. Passerelle hôte minimale à étudier pour Git, CLI IA authentifiées et lancement Docker ; pas de socket Docker brut dans les conteneurs de qualification. Une passerelle ne doit accepter que des opérations typées et autorisées, jamais des commandes shell arbitraires. Vérifier faisabilité et modèle de menace avant implémentation. Les identifiants restent côté hôte. Ollama peut être local, sans GPU. Aucun support natif Windows.
+
+## Flux
+Enregistrement -> snapshot SHA -> collecte documentaire -> détection -> plan -> confirmation -> préparation des images/dépendances autorisée -> exécution hors réseau -> collecte/normalisation -> tests complémentaires bornés -> verdicts -> export -> purge optionnelle. Les campagnes reprennent aux checkpoints idempotents ; une étape interrompue est rejouée si ses preuves ne sont pas complètes.
+
+```mermaid
+stateDiagram-v2
+ [*] --> Prepared
+ Prepared --> AwaitingApproval
+ AwaitingApproval --> Running
+ Running --> Paused
+ Paused --> Running
+ Running --> Completed
+ Running --> Failed
+ Running --> Cancelled
+ Completed --> Exported
+ Exported --> Purged
+```
+
+## Données
+```mermaid
+erDiagram
+ PROJECT ||--o{ VERSION : contains
+ VERSION ||--o{ DOCUMENT : has
+ VERSION ||--o{ CAMPAIGN : qualifies
+ CAMPAIGN ||--o{ REQUIREMENT : assesses
+ CAMPAIGN ||--o{ CONTROL : runs
+ REQUIREMENT ||--o{ TRACE : links
+ CONTROL ||--o{ TRACE : links
+ CONTROL ||--o{ RESULT : produces
+ RESULT ||--o{ EVIDENCE : supports
+ CAMPAIGN ||--o{ CHECKPOINT : resumes
+```
+Clés étrangères, transactions, migrations SQLx. Documents et preuves volumineux sur disque, références et hashes en SQLite. Pas de secrets en base. Historique optionnel. Abstraction ciblée pour PostgreSQL futur.
+
+## Contrats REST proposés
+POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
+
+## Adaptateurs
+Interface detect/plan/run/normalize. Python : pytest/coverage, pip-audit, Bandit ; JS/TS : scripts de test existants, couverture native, audit dépendances ; Rust : cargo test, cargo audit, couverture compatible. Outils candidats, pas de versions ni disponibilité garanties. Réutiliser les outils existants, tests de mutation et benchmarks ciblés selon support. Pas de commande issue de l'IA exécutée sans validation structurée.
