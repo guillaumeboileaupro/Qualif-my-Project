@@ -1,5 +1,7 @@
 # Qualif-my-Project
 
+![Qualif-my-Project](assets/banner.svg)
+
 Outil individuel de qualification logicielle, complémentaire de Forge-my-Project et Codex Review. Qualification fonctionnelle, sécurité, robustesse et performances, fondée sur les risques et les preuves, sans objectif arbitraire de couverture.
 
 ## V1
