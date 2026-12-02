@@ -1,8 +1,8 @@
 # Suivi V1
 
 - [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
-- [ ] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git. En revue ; reste : protection de branche `main` à activer par le propriétaire.
-- [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge.
+- [x] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git. Fusionnée (#5, CI verte, auto-revue Claude sans revue indépendante). Reste au propriétaire : protection de branche `main`, non activée au 2026-12-02.
+- [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge. En revue (`feat/t03-storage`). Fait : crate `storage`, migration initiale, artefacts SHA-256, checkpoints rejouables, export vérifié et purge. Reste à la charge de T14 : la confirmation utilisateur avant purge. Reste à la charge de T04 et T10 : les tables documents et verdicts.
 - [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill.
 - [ ] T05 - Détection déterministe multi-langage, plan et approbation unique.
 - [ ] T06 - Isolation Docker, réseau, ressources, versions, nettoyage et tests négatifs.

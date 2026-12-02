@@ -84,6 +84,44 @@ impl CampaignState {
         }
     }
 
+    /// Nom stable, identique à la sérialisation JSON (persistance, journaux).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Prepared => "prepared",
+            Self::AwaitingApproval => "awaiting_approval",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Exported => "exported",
+            Self::Purged => "purged",
+        }
+    }
+
+    /// Inverse de [`Self::as_str`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        use CampaignState::{
+            AwaitingApproval, Cancelled, Completed, Exported, Failed, Paused, Prepared, Purged,
+            Running,
+        };
+        [
+            Prepared,
+            AwaitingApproval,
+            Running,
+            Paused,
+            Completed,
+            Failed,
+            Cancelled,
+            Exported,
+            Purged,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == value)
+    }
+
     #[must_use]
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Failed | Self::Cancelled | Self::Purged)
@@ -128,6 +166,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn as_str_matches_serde_and_round_trips() {
+        for state in ALL {
+            assert_eq!(
+                serde_json::to_value(state).ok(),
+                Some(serde_json::Value::from(state.as_str()))
+            );
+            assert_eq!(CampaignState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(CampaignState::parse("certified"), None);
     }
 
     #[test]
