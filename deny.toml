@@ -1,0 +1,47 @@
+# Politique des dépendances (cargo-deny). Toute exception doit être motivée, approuvée et datée.
+
+[graph]
+all-features = true
+
+[advisories]
+# Toute vulnérabilité, dépendance non maintenue ou retirée fait échouer la CI.
+version = 2
+yanked = "deny"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Licences permissives uniquement ; ajouter une licence exige une décision explicite.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[licenses.private]
+# Crates du workspace (publish = false) : licence du dépôt non encore choisie.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # Hors périmètre V1 (AGENTS.md) : pas de MongoDB ni Redis.
+    { name = "mongodb" },
+    { name = "redis" },
+]
+
+[sources]
+# Uniquement crates.io : aucun dépôt Git ni registre tiers.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

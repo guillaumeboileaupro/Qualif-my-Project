@@ -1,0 +1,87 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/create-campaign-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateCampaignRequest",
+  "description": "`POST /v1/campaigns` : prépare un plan ; rien ne s'exécute avant approbation.",
+  "type": "object",
+  "properties": {
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "scope": {
+      "$ref": "#/$defs/CampaignScope"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "project_id",
+    "commit_sha",
+    "scope"
+  ],
+  "$defs": {
+    "Axis": {
+      "description": "Axe de qualification (F05, F06).",
+      "type": "string",
+      "enum": [
+        "functional",
+        "security",
+        "robustness",
+        "performance"
+      ]
+    },
+    "AxisSet": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Axis"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "CampaignScope": {
+      "description": "Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).",
+      "oneOf": [
+        {
+          "description": "Variante struct (et non unitaire) pour que `deny_unknown_fields` refuse un `axes` parasite.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "automatic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "axes": {
+              "$ref": "#/$defs/AxisSet"
+            },
+            "mode": {
+              "type": "string",
+              "const": "custom"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "axes"
+          ]
+        }
+      ]
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    }
+  }
+}

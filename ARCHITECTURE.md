@@ -20,7 +20,7 @@ flowchart TD
 ```
 
 ## Modules proposés
-crates/domain (types et invariants), engine (planification, checkpoints, verdicts), adapters (détection et outils), runner (Docker), ai (fournisseurs et budgets), storage (SQLx et fichiers), api, cli ; frontend/, skills/, schemas/, tests/fixtures/, docs/. Une application principale et CLI légère, pas de duplication métier.
+crates/domain (types et invariants), contracts (DTO API v1, protocole passerelle, JSON Schema), engine (planification, checkpoints, verdicts), adapters (détection et outils), runner (Docker), ai (fournisseurs et budgets), storage (SQLx et fichiers), api, cli, gateway (passerelle hôte, décision D2) ; frontend/, skills/, schemas/, tests/fixtures/, docs/. Une application principale et CLI légère, pas de duplication métier.
 
 ## Frontière hôte / conteneurs
 Application dans Docker, port lié à 127.0.0.1. Passerelle hôte minimale à étudier pour Git, CLI IA authentifiées et lancement Docker ; pas de socket Docker brut dans les conteneurs de qualification. Une passerelle ne doit accepter que des opérations typées et autorisées, jamais des commandes shell arbitraires. Vérifier faisabilité et modèle de menace avant implémentation. Les identifiants restent côté hôte. Ollama peut être local, sans GPU. Aucun support natif Windows.

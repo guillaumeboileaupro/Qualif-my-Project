@@ -1,0 +1,111 @@
+//! Passerelle hôte `qmp-gateway` (décision D2). T02 : décodage strict des requêtes.
+//! Le serveur sur socket Unix et l'exécution des opérations arrivent avec T04, T06 et T11.
+//!
+//! Ordre des contrôles : taille, JSON, schéma (bornes incluses), types Rust, version.
+
+use std::sync::LazyLock;
+
+use qmp_contracts::gateway::{GATEWAY_PROTOCOL_VERSION, GatewayRequest, MAX_GATEWAY_MESSAGE_BYTES};
+
+/// Refus d'une requête. Les messages ne reprennent jamais le contenu reçu.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    #[error("message trop volumineux")]
+    TooLarge,
+    #[error("JSON invalide")]
+    MalformedJson,
+    #[error("requete non conforme au schema : {0:?}")]
+    SchemaViolation(Vec<String>),
+    #[error("valeur refusee par les types")]
+    InvalidValue,
+    #[error("version de protocole non supportee")]
+    UnsupportedVersion,
+    #[error("schema de la passerelle indisponible")]
+    SchemaUnavailable,
+}
+
+static VALIDATOR: LazyLock<Option<jsonschema::Validator>> = LazyLock::new(|| {
+    qmp_contracts::all_schemas()
+        .into_iter()
+        .find(|(name, _)| *name == "gateway-request")
+        .and_then(|(_, schema)| jsonschema::draft202012::new(schema.as_value()).ok())
+});
+
+/// Décode et valide une requête.
+///
+/// # Errors
+/// Voir [`DecodeError`] : toute requête non strictement conforme est refusée.
+pub fn decode_request(bytes: &[u8]) -> Result<GatewayRequest, DecodeError> {
+    if bytes.len() > MAX_GATEWAY_MESSAGE_BYTES {
+        return Err(DecodeError::TooLarge);
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| DecodeError::MalformedJson)?;
+    let validator = VALIDATOR.as_ref().ok_or(DecodeError::SchemaUnavailable)?;
+    let fields: Vec<String> = validator
+        .iter_errors(&value)
+        .map(|e| e.instance_path().to_string())
+        .collect();
+    if !fields.is_empty() {
+        return Err(DecodeError::SchemaViolation(fields));
+    }
+    let request: GatewayRequest =
+        serde_json::from_value(value).map_err(|_| DecodeError::InvalidValue)?;
+    if request.protocol_version != GATEWAY_PROTOCOL_VERSION {
+        return Err(DecodeError::UnsupportedVersion);
+    }
+    Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KILL: &str = r#"{"protocol_version":1,"operation":{"op":"runner_kill","campaign_id":"0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b"}}"#;
+
+    #[test]
+    fn accepts_a_typed_operation() {
+        assert!(decode_request(KILL.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn rejects_oversized_message_before_parsing() {
+        let big = vec![b' '; MAX_GATEWAY_MESSAGE_BYTES + 1];
+        assert_eq!(decode_request(&big), Err(DecodeError::TooLarge));
+    }
+
+    #[test]
+    fn rejects_malformed_json() {
+        assert_eq!(decode_request(b"{"), Err(DecodeError::MalformedJson));
+    }
+
+    #[test]
+    fn rejects_free_command_and_unknown_operation() {
+        let extra = KILL.replace(r#""runner_kill","#, r#""runner_kill","command":"id","#);
+        assert!(matches!(
+            decode_request(extra.as_bytes()),
+            Err(DecodeError::SchemaViolation(_))
+        ));
+        let exec = r#"{"protocol_version":1,"operation":{"op":"exec","argv":["id"]}}"#;
+        assert!(matches!(
+            decode_request(exec.as_bytes()),
+            Err(DecodeError::SchemaViolation(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_other_protocol_versions() {
+        let v2 = KILL.replace(r#""protocol_version":1"#, r#""protocol_version":2"#);
+        assert!(decode_request(v2.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn error_messages_do_not_echo_input() {
+        let secret = r#"{"protocol_version":1,"operation":{"op":"runner_kill","campaign_id":"SECRET-TOKEN-123"}}"#;
+        let err = decode_request(secret.as_bytes())
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(!err.contains("SECRET"), "{err}");
+    }
+}

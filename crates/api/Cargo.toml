@@ -1,0 +1,26 @@
+[package]
+name = "qmp-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+qmp-contracts.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+jsonschema.workspace = true
+subtle.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+jsonschema.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "qmp-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+qmp-contracts.workspace = true
+serde_json.workspace = true
+jsonschema.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,95 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/project.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project",
+  "description": "Projet enregistré.",
+  "type": "object",
+  "properties": {
+    "git_ref": {
+      "$ref": "#/$defs/GitRef"
+    },
+    "github_id": {
+      "description": "Identifiant numérique GitHub, si résolu.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "source": {
+      "$ref": "#/$defs/ProjectSource"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "source",
+    "git_ref"
+  ],
+  "$defs": {
+    "GitRef": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_+=@,][A-Za-z0-9._/+=@,-]*$"
+    },
+    "LocalRepoPath": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 2,
+      "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f]+)+$"
+    },
+    "ProjectSource": {
+      "description": "Origine du dépôt à qualifier (F01).",
+      "oneOf": [
+        {
+          "description": "Dépôt GitHub `owner/repo`, résolu par la passerelle hôte avec les identifiants de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "github"
+            },
+            "repo": {
+              "$ref": "#/$defs/RepoSlug"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "repo"
+          ]
+        },
+        {
+          "description": "Dépôt local. Le chemin est vérifié par la passerelle contre les racines autorisées de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            },
+            "path": {
+              "$ref": "#/$defs/LocalRepoPath"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        }
+      ]
+    },
+    "RepoSlug": {
+      "type": "string",
+      "maxLength": 140,
+      "minLength": 3,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    }
+  }
+}

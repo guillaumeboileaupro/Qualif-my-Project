@@ -14,5 +14,18 @@ Rust, Docker, SQLite, interface web locale style terminal bleu clair, CLI Linux 
 - [Plan de développement](DEV_PLAN.md)
 - [Suivi](TODO.md)
 
+## Développement
+Workspace Cargo (Rust 1.98.0 épinglé dans `rust-toolchain.toml`), crates dans `crates/`, contrats JSON Schema versionnés dans `schemas/v1/` (générés depuis `crates/contracts`).
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run -p qmp-cli -- schema check   # ou `schema export` après modification des contrats
+cargo deny check                       # vulnérabilités, licences, sources
+```
+
+La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
+
 ## Statut
 Cadrage initial proposé. Aucun moteur implémenté. Après validation et fusion de la PR documentaire, commencer T01 (faisabilité), puis suivre le plan. Aucun commit direct sur main ni push forcé.

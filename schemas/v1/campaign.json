@@ -1,0 +1,111 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/campaign.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Campaign",
+  "description": "État public d'une campagne.",
+  "type": "object",
+  "properties": {
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "project_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "scope": {
+      "$ref": "#/$defs/CampaignScope"
+    },
+    "state": {
+      "$ref": "#/$defs/CampaignState"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "project_id",
+    "commit_sha",
+    "scope",
+    "state"
+  ],
+  "$defs": {
+    "Axis": {
+      "description": "Axe de qualification (F05, F06).",
+      "type": "string",
+      "enum": [
+        "functional",
+        "security",
+        "robustness",
+        "performance"
+      ]
+    },
+    "AxisSet": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Axis"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "CampaignScope": {
+      "description": "Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).",
+      "oneOf": [
+        {
+          "description": "Variante struct (et non unitaire) pour que `deny_unknown_fields` refuse un `axes` parasite.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "automatic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "axes": {
+              "$ref": "#/$defs/AxisSet"
+            },
+            "mode": {
+              "type": "string",
+              "const": "custom"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "axes"
+          ]
+        }
+      ]
+    },
+    "CampaignState": {
+      "description": "État d'une campagne, conforme au diagramme d'états d'ARCHITECTURE.md.",
+      "type": "string",
+      "enum": [
+        "prepared",
+        "awaiting_approval",
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled",
+        "exported",
+        "purged"
+      ]
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    }
+  }
+}
