@@ -30,4 +30,4 @@ cargo deny check                       # vulnérabilités, licences, sources
 La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
 
 ## Statut
-Cadrage initial proposé. Aucun moteur implémenté. Après validation et fusion de la PR documentaire, commencer T01 (faisabilité), puis suivre le plan. Aucun commit direct sur main ni push forcé.
+T02 fusionnée : workspace, contrats v1, garde-fous de l'API et CI. T03 en revue : stockage SQLite, artefacts, checkpoints et purge (voir [Architecture](ARCHITECTURE.md#données)). Aucun moteur de qualification implémenté. Suivre le plan ; aucun commit direct sur main ni push forcé.
