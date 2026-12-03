@@ -20,6 +20,11 @@ Le DEV_PLAN.md reste la référence : mêmes 15 tâches, dépendances, estimatio
 
 Aucune preuve de CI ou revue indépendante n'a été contrôlée dans cette mise à jour ; ne pas assimiler fusion et validation complète. Les PR #4 et #6 modifient aussi le TODO : réconcilier avant fusion.
 
+
+## Arrêt obligatoire de l'agent
+
+L'agent déclare sa tâche terminée uniquement lorsque toutes les sous-tâches applicables sont réalisées, les critères d'acceptation démontrés, les tests pertinents exécutés avec succès, les contrôles requis satisfaits et la documentation et le TODO actualisés. Toute non-applicabilité doit être justifiée. Il ouvre sa PR, fournit les preuves et s'arrête en attente de revue et fusion ; la clôture définitive reste conditionnée à ces validations. Si un blocage, une décision humaine, un échec non résolu ou une limite de budget empêche la fin, il s'arrête avec statut incomplet, preuves et point de reprise. Il ne démarre jamais la tâche suivante sans instruction explicite.
+
 ## Ordre des tâches (inchangé)
 
 ```mermaid
@@ -49,10 +54,14 @@ flowchart TD
  E --> F{Controles satisfaits}
  F -->|Non| D
  F -->|Oui| G[PR avec TODO actualise]
- G --> H{Revue CI et fusion confirmees}
- H -->|Non| D
+ G --> S[Arret agent - attente revue]
+ S --> H{Revue CI et fusion confirmees}
+ H -->|Non| K[Reprise sur instruction explicite]
+ K --> D
  H -->|Oui| I[Reconciliation du suivi]
- I --> J[Taches dependantes autorisees]
+ I --> J[Nouvelle instruction requise]
+ C --> L[Arret incomplet et point de reprise]
+ F -->|Blocage ou budget epuise| L
 ```
 
 ## Checklists par tâche
