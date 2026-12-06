@@ -41,6 +41,17 @@ CREATE TABLE artifacts (
     created_at INTEGER NOT NULL
 ) STRICT;
 
+-- Campagne qui a écrit un artefact. Le rattachement survit au rejeu d'une étape, et à un artefact
+-- jamais relié à une étape : la purge de la campagne retrouve ainsi tout ce qu'elle a produit.
+-- Un contenu identique écrit par deux campagnes a deux propriétaires et survit à la purge de l'une.
+CREATE TABLE artifact_owners (
+    campaign_id TEXT NOT NULL REFERENCES campaigns (id) ON DELETE CASCADE,
+    sha256      TEXT NOT NULL REFERENCES artifacts (sha256) ON DELETE RESTRICT,
+    PRIMARY KEY (campaign_id, sha256)
+) STRICT;
+
+CREATE INDEX artifact_owners_artifact ON artifact_owners (sha256);
+
 -- Une ligne par étape d'une campagne. `started` sans `completed` = étape interrompue, à rejouer.
 CREATE TABLE checkpoints (
     campaign_id TEXT NOT NULL REFERENCES campaigns (id) ON DELETE CASCADE,

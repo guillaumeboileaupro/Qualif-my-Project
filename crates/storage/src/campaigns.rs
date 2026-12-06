@@ -216,13 +216,17 @@ impl Storage {
     /// Fait passer une campagne dans un nouvel état, si le diagramme d'états l'autorise.
     ///
     /// # Errors
-    /// [`StorageError::Transition`] pour une transition interdite, [`StorageError::Conflict`] si
-    /// l'état a changé entre la lecture et l'écriture.
+    /// [`StorageError::Transition`] pour une transition interdite, [`StorageError::ReservedTransition`]
+    /// vers `exported` ou `purged` (voir [`Storage::record_verified_export`] et
+    /// [`Storage::purge_campaign`]), [`StorageError::Conflict`] si l'état a changé entre-temps.
     pub async fn transition_campaign(
         &self,
         id: CampaignId,
         to: CampaignState,
     ) -> Result<CampaignState, StorageError> {
+        if matches!(to, CampaignState::Exported | CampaignState::Purged) {
+            return Err(StorageError::ReservedTransition(to));
+        }
         let mut tx = self.write_tx().await?;
         let state = apply_transition(&mut tx, id, to).await?;
         tx.commit().await?;

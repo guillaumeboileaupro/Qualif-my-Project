@@ -20,7 +20,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use qmp_contracts::gateway::ArtifactRef;
+use qmp_contracts::{api::CampaignId, gateway::ArtifactRef};
+use qmp_domain::CampaignState;
 use sqlx::{
     Sqlite, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
@@ -39,6 +40,9 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub struct Storage {
     pool: SqlitePool,
     artifacts: ArtifactStore,
+    /// Sérialise l'écriture d'artefacts et leur suppression par la purge : sans lui, une écriture
+    /// pourrait trouver un fichier encore présent, ne pas le réécrire, puis le voir supprimé.
+    artifact_lock: tokio::sync::Mutex<()>,
     // Verrou exclusif tenu pendant toute la vie de l'instance.
     _lock: File,
 }
@@ -83,6 +87,7 @@ impl Storage {
         let storage = Self {
             pool,
             artifacts: ArtifactStore::open(&data_dir.join(Self::ARTIFACTS_DIR))?,
+            artifact_lock: tokio::sync::Mutex::new(()),
             _lock: lock,
         };
         storage.sweep_orphan_objects().await?;
@@ -99,22 +104,39 @@ impl Storage {
         &self.artifacts
     }
 
-    /// Stocke un artefact et l'enregistre. Bloquant pendant l'écriture sur disque.
+    /// Stocke un artefact produit par une campagne et l'en rend propriétaire. Bloquant pendant
+    /// l'écriture sur disque.
     ///
     /// # Errors
-    /// Erreur d'E/S ou de base de données.
+    /// [`StorageError::NotFound`] si la campagne est inconnue, [`StorageError::CampaignClosed`] si
+    /// elle est exportée ou purgée, erreur d'E/S ou de base de données.
     pub async fn put_artifact(
         &self,
+        campaign: CampaignId,
         content: impl std::io::Read,
     ) -> Result<ArtifactRef, StorageError> {
+        let _guard = self.artifact_lock.lock().await;
+        let mut tx = self.write_tx().await?;
+        let state = campaigns::load_state(&mut tx, campaign).await?;
+        if matches!(state, CampaignState::Exported | CampaignState::Purged) {
+            return Err(StorageError::CampaignClosed(state));
+        }
         let (digest, size) = self.artifacts.write(content)?;
         let size = i64::try_from(size).map_err(|_| StorageError::Corrupted("taille".to_owned()))?;
-        sqlx::query("INSERT INTO artifacts (sha256, size, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+        sqlx::query(
+            "INSERT INTO artifacts (sha256, size, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(digest.as_str())
+        .bind(size)
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("INSERT INTO artifact_owners (campaign_id, sha256) VALUES (?, ?) ON CONFLICT DO NOTHING")
+            .bind(campaign.0.to_string())
             .bind(digest.as_str())
-            .bind(size)
-            .bind(now())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(digest)
     }
 

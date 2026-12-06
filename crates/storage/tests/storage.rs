@@ -63,9 +63,9 @@ async fn running_campaign(storage: &Storage) -> CampaignId {
     campaign
 }
 
-async fn put(storage: &Storage, content: &[u8]) -> ArtifactRef {
+async fn put(storage: &Storage, campaign: CampaignId, content: &[u8]) -> ArtifactRef {
     storage
-        .put_artifact(content)
+        .put_artifact(campaign, content)
         .await
         .unwrap_or_else(|e| panic!("{e}"))
 }
@@ -89,7 +89,7 @@ async fn exported_campaign(
     evidence: &[u8],
 ) -> (CampaignId, ArtifactRef, ArtifactRef) {
     let campaign = running_campaign(storage).await;
-    let proof = put(storage, evidence).await;
+    let proof = put(storage, campaign, evidence).await;
     done_step(
         storage,
         campaign,
@@ -101,7 +101,12 @@ async fn exported_campaign(
         .transition_campaign(campaign, CampaignState::Completed)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let manifest = put(storage, format!("manifest {}", campaign.0).as_bytes()).await;
+    let manifest = put(
+        storage,
+        campaign,
+        format!("manifest {}", campaign.0).as_bytes(),
+    )
+    .await;
     storage
         .record_verified_export(campaign, &manifest)
         .await
@@ -198,7 +203,7 @@ async fn foreign_keys_and_state_rules_are_enforced() {
     let campaign = running_campaign(&storage).await;
     assert!(matches!(
         storage
-            .transition_campaign(campaign, CampaignState::Exported)
+            .transition_campaign(campaign, CampaignState::Prepared)
             .await,
         Err(StorageError::Transition(_))
     ));
@@ -219,8 +224,9 @@ async fn foreign_keys_and_state_rules_are_enforced() {
 async fn artifacts_are_deduplicated_and_verified_on_read() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
-    let a = put(&storage, b"rapport").await;
-    let b = put(&storage, b"rapport").await;
+    let campaign = running_campaign(&storage).await;
+    let a = put(&storage, campaign, b"rapport").await;
+    let b = put(&storage, campaign, b"rapport").await;
     assert_eq!(a, b);
     // SHA-256("rapport") calculé indépendamment (`printf rapport | sha256sum`).
     assert_eq!(
@@ -245,13 +251,14 @@ async fn artifacts_are_deduplicated_and_verified_on_read() {
 async fn corrupted_artifact_is_detected_and_healed_by_rewriting() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
-    let digest = put(&storage, b"preuve").await;
+    let campaign = running_campaign(&storage).await;
+    let digest = put(&storage, campaign, b"preuve").await;
     fs::write(object_path(dir.path(), &digest), b"falsifie").unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(
         storage.artifacts().read(&digest),
         Err(StorageError::ArtifactCorrupt(_))
     ));
-    assert_eq!(put(&storage, b"preuve").await, digest);
+    assert_eq!(put(&storage, campaign, b"preuve").await, digest);
     assert!(storage.artifacts().verify(&digest).is_ok());
 }
 
@@ -259,7 +266,8 @@ async fn corrupted_artifact_is_detected_and_healed_by_rewriting() {
 async fn symlinked_artifact_is_not_followed() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
-    let digest = put(&storage, b"preuve").await;
+    let campaign = running_campaign(&storage).await;
+    let digest = put(&storage, campaign, b"preuve").await;
     let outside = dir.path().join("outside");
     fs::write(&outside, b"preuve").unwrap_or_else(|e| panic!("{e}"));
     let object = object_path(dir.path(), &digest);
@@ -275,7 +283,8 @@ async fn symlinked_artifact_is_not_followed() {
 async fn interrupted_writes_and_orphan_objects_are_cleaned_at_open() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
-    let kept = put(&storage, b"garde").await;
+    let campaign = running_campaign(&storage).await;
+    let kept = put(&storage, campaign, b"garde").await;
     storage.close().await;
     // Écriture interrompue, et objet écrit sans ligne en base (arrêt entre les deux).
     let tmp = dir.path().join("artifacts/tmp/interrompu");
@@ -319,7 +328,7 @@ async fn completed_step_with_intact_evidence_is_not_replayed() {
             replay: None
         })
     );
-    let proof = put(&storage, b"junit").await;
+    let proof = put(&storage, campaign, b"junit").await;
     storage
         .complete_step(campaign, &s, std::slice::from_ref(&proof))
         .await
@@ -364,8 +373,8 @@ async fn completed_step_with_missing_or_corrupt_evidence_is_replayed() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
     let campaign = running_campaign(&storage).await;
-    let missing = put(&storage, b"preuve a").await;
-    let corrupt = put(&storage, b"preuve b").await;
+    let missing = put(&storage, campaign, b"preuve a").await;
+    let corrupt = put(&storage, campaign, b"preuve b").await;
     done_step(&storage, campaign, "a", std::slice::from_ref(&missing)).await;
     done_step(&storage, campaign, "b", std::slice::from_ref(&corrupt)).await;
     fs::remove_file(object_path(dir.path(), &missing)).unwrap_or_else(|e| panic!("{e}"));
@@ -400,7 +409,7 @@ async fn completion_with_bad_evidence_writes_nothing() {
         .begin_step(campaign, &s)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let good = put(&storage, b"ok").await;
+    let good = put(&storage, campaign, b"ok").await;
     let unknown = ArtifactRef::try_from("cd".repeat(32)).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(
         storage
@@ -408,7 +417,7 @@ async fn completion_with_bad_evidence_writes_nothing() {
             .await,
         Err(StorageError::NotFound(_))
     ));
-    let corrupt = put(&storage, b"sera altere").await;
+    let corrupt = put(&storage, campaign, b"sera altere").await;
     fs::write(object_path(dir.path(), &corrupt), b"x").unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(
         storage.complete_step(campaign, &s, &[good, corrupt]).await,
@@ -455,7 +464,7 @@ async fn purge_requires_a_verified_export() {
             .await,
         Err(StorageError::WrongState { .. })
     ));
-    let manifest = put(&storage, b"manifest").await;
+    let manifest = put(&storage, campaign, b"manifest").await;
     fs::write(object_path(dir.path(), &manifest), b"altere").unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(
         storage.record_verified_export(campaign, &manifest).await,
@@ -498,8 +507,8 @@ async fn purge_removes_campaign_data_but_keeps_shared_artifacts() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
     let (purged, proof, manifest) = exported_campaign(&storage, b"preuve").await;
-    let shared = put(&storage, b"commun").await;
     let other = running_campaign(&storage).await;
+    let shared = put(&storage, other, b"commun").await;
     done_step(&storage, other, "lint", std::slice::from_ref(&shared)).await;
     let report = storage
         .purge_campaign(purged, PurgeOptions::default())
@@ -540,7 +549,7 @@ async fn evidence_shared_between_campaigns_survives_purge() {
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = open(dir.path()).await;
     let other = running_campaign(&storage).await;
-    let shared = put(&storage, b"commun").await;
+    let shared = put(&storage, other, b"commun").await;
     done_step(&storage, other, "lint", std::slice::from_ref(&shared)).await;
     let (purged, proof, _) = exported_campaign(&storage, b"commun").await;
     assert_eq!(proof, shared);
@@ -576,4 +585,156 @@ async fn summary_is_kept_only_on_request_and_holds_no_evidence() {
     assert_eq!(summary["commit_sha"], SHA);
     assert_eq!(summary["export_manifest_sha256"], manifest.as_str());
     assert!(!summary.to_string().contains("sensible"));
+}
+
+// --- Revue Codex PR #6 : propriété des artefacts, transitions réservées, concurrence ---
+
+#[tokio::test]
+async fn export_and_purge_states_are_reserved_to_their_operations() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let campaign = running_campaign(&storage).await;
+    storage
+        .transition_campaign(campaign, CampaignState::Completed)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        storage
+            .transition_campaign(campaign, CampaignState::Exported)
+            .await,
+        Err(StorageError::ReservedTransition(CampaignState::Exported))
+    ));
+    let (exported, _, _) = exported_campaign(&storage, b"preuve").await;
+    assert!(matches!(
+        storage
+            .transition_campaign(exported, CampaignState::Purged)
+            .await,
+        Err(StorageError::ReservedTransition(CampaignState::Purged))
+    ));
+    assert_eq!(
+        storage.campaign(exported).await.ok().map(|c| c.state),
+        Some(CampaignState::Exported)
+    );
+}
+
+#[tokio::test]
+async fn closed_campaigns_accept_no_new_artifact() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let (campaign, _, _) = exported_campaign(&storage, b"preuve").await;
+    assert!(matches!(
+        storage.put_artifact(campaign, &b"tardif"[..]).await,
+        Err(StorageError::CampaignClosed(CampaignState::Exported))
+    ));
+    storage
+        .purge_campaign(campaign, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        storage.put_artifact(campaign, &b"tardif"[..]).await,
+        Err(StorageError::CampaignClosed(CampaignState::Purged))
+    ));
+    assert!(matches!(
+        storage
+            .put_artifact(CampaignId(Uuid::new_v4()), &b"x"[..])
+            .await,
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn evidence_replaced_by_a_replay_and_unattached_artifacts_are_purged() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let campaign = running_campaign(&storage).await;
+    let s = step("unit-tests");
+    let old = put(&storage, campaign, b"ancienne preuve").await;
+    done_step(&storage, campaign, "unit-tests", std::slice::from_ref(&old)).await;
+    fs::write(object_path(dir.path(), &old), b"altere").unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        storage.begin_step(campaign, &s).await,
+        Ok(StepDecision::Run {
+            replay: Some(Replay::EvidenceIncomplete),
+            ..
+        })
+    ));
+    let new = put(&storage, campaign, b"nouvelle preuve").await;
+    storage
+        .complete_step(campaign, &s, std::slice::from_ref(&new))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Écrit par une étape interrompue, jamais rattaché.
+    let unattached = put(&storage, campaign, b"brouillon").await;
+    storage
+        .transition_campaign(campaign, CampaignState::Completed)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let manifest = put(&storage, campaign, b"manifest").await;
+    storage
+        .record_verified_export(campaign, &manifest)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = storage
+        .purge_campaign(campaign, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for digest in [&old, &new, &unattached, &manifest] {
+        assert!(
+            report.removed_artifacts.contains(digest),
+            "{} non purge",
+            digest.as_str()
+        );
+        assert!(!object_path(dir.path(), digest).exists());
+    }
+    // Plus aucune ligne d'artefact : rien ne survit à la réouverture.
+    storage.close().await;
+    let mut conn = raw_connection(dir.path()).await;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM artifacts")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(left, 0);
+}
+
+/// Purge d'une campagne et écriture du même contenu par une autre, en parallèle : l'artefact de
+/// la seconde doit rester présent et intact. Test de fumée seulement : la fenêtre de course
+/// (entre la validation de la purge et la suppression des fichiers) est trop courte pour être
+/// atteinte de façon fiable, et ce test passe aussi sans `artifact_lock` (contre-épreuve faite).
+/// La correction repose sur le verrou partagé, documenté dans `Storage`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_purge_never_deletes_a_freshly_written_artifact() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = std::sync::Arc::new(open(dir.path()).await);
+    for round in 0..25 {
+        let content = format!("contenu partage {round}").into_bytes();
+        let (purged, shared, _) = exported_campaign(&storage, &content).await;
+        let writer = running_campaign(&storage).await;
+        let purge = {
+            let storage = storage.clone();
+            tokio::spawn(async move {
+                storage
+                    .purge_campaign(purged, PurgeOptions::default())
+                    .await
+            })
+        };
+        let write = {
+            let storage = storage.clone();
+            let content = content.clone();
+            tokio::spawn(async move { storage.put_artifact(writer, content.as_slice()).await })
+        };
+        purge
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let written = write
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written, shared);
+        assert!(
+            storage.artifacts().verify(&written).is_ok(),
+            "tour {round} : artefact supprime"
+        );
+        done_step(&storage, writer, "lint", std::slice::from_ref(&written)).await;
+    }
 }

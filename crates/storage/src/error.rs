@@ -29,6 +29,10 @@ pub enum StorageError {
         expected: CampaignState,
         actual: CampaignState,
     },
+    #[error("transition vers {0:?} reservee a l'operation dediee (export ou purge)")]
+    ReservedTransition(CampaignState),
+    #[error("campagne close ({0:?}) : aucun nouvel artefact")]
+    CampaignClosed(CampaignState),
     #[error("etape {0} non demarree")]
     StepNotStarted(String),
     #[error("modification concurrente de la campagne {0}")]

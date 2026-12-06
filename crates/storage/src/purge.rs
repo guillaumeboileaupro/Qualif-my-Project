@@ -79,6 +79,8 @@ impl Storage {
         options: PurgeOptions,
     ) -> Result<PurgeReport, StorageError> {
         let id = campaign.0.to_string();
+        // Tenu jusqu'à la suppression des fichiers (voir `Storage::artifact_lock`).
+        let _guard = self.artifact_lock.lock().await;
         let mut tx = self.write_tx().await?;
         require_state(&mut tx, campaign, CampaignState::Exported).await?;
         let export =
@@ -95,14 +97,16 @@ impl Storage {
             ));
         }
 
-        // Artefacts de la campagne, candidats à la suppression s'ils ne servent plus ailleurs.
-        let mut candidates: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT sha256 FROM checkpoint_evidence WHERE campaign_id = ?",
+        // Artefacts écrits ou référencés par la campagne (y compris preuves remplacées par un
+        // rejeu), candidats à la suppression s'ils ne servent plus ailleurs.
+        let candidates: Vec<String> = sqlx::query_scalar(
+            "SELECT sha256 FROM artifact_owners WHERE campaign_id = ?1
+             UNION SELECT sha256 FROM checkpoint_evidence WHERE campaign_id = ?1
+             UNION SELECT manifest_sha256 FROM exports WHERE campaign_id = ?1",
         )
         .bind(&id)
         .fetch_all(&mut *tx)
         .await?;
-        candidates.push(manifest.as_str().to_owned());
 
         let summary = if options.keep_summary {
             let row = sqlx::query(
@@ -137,6 +141,10 @@ impl Storage {
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM artifact_owners WHERE campaign_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("UPDATE campaigns SET summary_json = ? WHERE id = ?")
             .bind(&summary)
             .bind(&id)
@@ -149,7 +157,8 @@ impl Storage {
             let deleted = sqlx::query(
                 "DELETE FROM artifacts WHERE sha256 = ?1
                  AND NOT EXISTS (SELECT 1 FROM checkpoint_evidence WHERE sha256 = ?1)
-                 AND NOT EXISTS (SELECT 1 FROM exports WHERE manifest_sha256 = ?1)",
+                 AND NOT EXISTS (SELECT 1 FROM exports WHERE manifest_sha256 = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM artifact_owners WHERE sha256 = ?1)",
             )
             .bind(&sha)
             .execute(&mut *tx)
