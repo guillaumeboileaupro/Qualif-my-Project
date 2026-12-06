@@ -44,6 +44,8 @@ const CAPTURE_MARGIN: usize = 16 * 1024;
 /// Délai des commandes d'administration Docker (`inspect`, `kill`, `rm`, `ps`).
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
+/// Attente maximale de l'indicateur `OOMKilled` après une fin par SIGKILL.
+const OOM_SETTLE: Duration = Duration::from_secs(3);
 
 /// Étape du registre figé : la commande exécutée dans le conteneur et son accès réseau.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -571,22 +573,16 @@ impl Runner {
         let (outcome, exit_code) = if killed {
             (RunOutcome::Killed, None)
         } else {
-            let state = self.admin(&[
-                "inspect",
-                "--format",
-                "{{.State.OOMKilled}} {{.State.ExitCode}}",
-                spec.name,
-            ])?;
-            if !state.status.success() {
-                // Conteneur jamais créé : échec du moteur (pas une issue de l'étape).
-                return Err(RunnerError::Internal(
-                    "conteneur non cree par le moteur".to_owned(),
-                ));
+            let (mut oom, exit_code) = self.state(spec.name)?;
+            // SIGKILL (137) sans délai ni arrêt demandé : l'événement OOM du moteur peut arriver
+            // après celui de la sortie. Relire l'état un court instant avant de conclure.
+            if !timed_out && !oom && exit_code == Some(137) {
+                let settle = Instant::now() + OOM_SETTLE;
+                while !oom && Instant::now() < settle {
+                    thread::sleep(Duration::from_millis(100));
+                    oom = self.state(spec.name)?.0;
+                }
             }
-            let text = String::from_utf8_lossy(&state.stdout);
-            let mut fields = text.split_whitespace();
-            let oom = fields.next() == Some("true");
-            let exit_code: Option<i32> = fields.next().and_then(|c| c.parse().ok());
             let outcome = if timed_out {
                 RunOutcome::TimedOut
             } else if oom {
@@ -607,6 +603,26 @@ impl Runner {
             archive_bytes,
             archive_failed,
         })
+    }
+
+    /// Indicateur `OOMKilled` et code de sortie d'un conteneur terminé.
+    fn state(&self, name: &str) -> Result<(bool, Option<i32>), RunnerError> {
+        let state = self.admin(&[
+            "inspect",
+            "--format",
+            "{{.State.OOMKilled}} {{.State.ExitCode}}",
+            name,
+        ])?;
+        if !state.status.success() {
+            // Conteneur jamais créé : échec du moteur (pas une issue de l'étape).
+            return Err(RunnerError::Internal(
+                "conteneur non cree par le moteur".to_owned(),
+            ));
+        }
+        let text = String::from_utf8_lossy(&state.stdout);
+        let mut fields = text.split_whitespace();
+        let oom = fields.next() == Some("true");
+        Ok((oom, fields.next().and_then(|c| c.parse().ok())))
     }
 
     /// Supprime un conteneur et vérifie qu'il n'existe plus. Une suppression concurrente (arrêt
