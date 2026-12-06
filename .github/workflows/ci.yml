@@ -31,9 +31,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Version du moteur Docker (diagnostic)
+        run: docker version && docker info --format '{{.CgroupVersion}} {{.CgroupDriver}}'
       - name: Image de test épinglée (recette d'isolation T06)
         run: docker pull busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8
-      - name: Tests (dont contrats, fixtures et isolation Docker réelle)
+      - name: Image Python épinglée (qualification de l'adaptateur Python, T07)
+        run: docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+      - name: Tests (dont contrats, fixtures, isolation Docker réelle et qualification Python)
         env:
           # Sans Docker ou sans l'image, les tests d'isolation échouent au lieu d'être ignorés.
           QMP_REQUIRE_DOCKER: "1"

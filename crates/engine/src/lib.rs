@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use qmp_adapters::{adapter_for, detect, downloads_for};
+use qmp_adapters::{adapter_for, detect, downloads_for, tool_version};
 use qmp_contracts::{
     api::{AiRequest, Approval, CampaignScope},
     gateway::{ArtifactRef, SnapshotManifest},
@@ -15,7 +15,7 @@ use qmp_contracts::{
         PlannedImage, PlannedStatus, PlannedTool, ResourceBudget,
     },
 };
-use qmp_domain::Axis;
+use qmp_domain::{Axis, ImageDigest};
 use sha2::{Digest, Sha256};
 
 /// Demande de plan refusée.
@@ -101,13 +101,15 @@ pub fn build_plan(
                 });
                 tools.insert(PlannedTool {
                     tool,
-                    version: None,
+                    version: tool_version(tool).map(str::to_owned),
                 });
                 downloads.extend(downloads_for(tool).iter().copied());
                 images.insert(PlannedImage {
                     language: component.language,
                     reference: adapter.image.to_owned(),
-                    digest: None,
+                    digest: adapter
+                        .image_digest
+                        .and_then(|d| ImageDigest::try_from(d.to_owned()).ok()),
                 });
             }
             if !any {

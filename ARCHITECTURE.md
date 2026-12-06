@@ -115,6 +115,40 @@ Implémenté en T06 :
   - Les connexions sont servies en parallèle (16 au plus) : un arrêt de campagne interrompt une étape en cours. Les opérations Git restent sérialisées.
   - Sans Docker joignable, seules les opérations Git sont servies.
 
+Implémenté en T07 :
+- **Composant** : `runner_run` désigne le dossier du composant (`ComponentRoot`, sans `..`). La passerelle vérifie que c'est un dossier de l'instantané. L'étape s'y exécute ; le chemin est passé par variable d'environnement, jamais interpolé.
+- **Dépendances préparées** :
+  - Production :
+    - Une étape de préparation (réseau) installe les dépendances dans `/work/deps`, dans le tmpfs borné.
+    - Elle écrit l'archive tar de ce dossier sur sa sortie standard.
+    - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant)>.tar` (dossiers 0700). La taille est bornée par l'espace de travail plus 16 Mio.
+    - Toute nouvelle préparation supprime d'abord l'archive existante. L'archive n'est conservée que si l'étape réussit. Une préparation refusée, en échec ou trop volumineuse ne laisse donc aucune archive : jamais l'environnement d'une préparation antérieure.
+  - Consommation : les étapes suivantes reçoivent l'archive en lecture seule (`/deps.tar`) et le script d'amorce constant la restaure dans leur tmpfs. Une archive n'est jamais extraite sur l'hôte.
+  - `runner_release` supprime les archives d'une campagne.
+- **Adaptateur Python (`crates/adapters/src/python.rs`)** :
+  - Image `python:3.13-slim` épinglée par digest ; la passerelle l'autorise d'office.
+  - Outils figés par version et empreinte (`--require-hashes`, roues seulement) : pytest 9.2.0 et coverage 7.18.0 ; Bandit 1.9.4 et pip-audit 2.10.1. Leurs verrous sont dans `crates/adapters/python/`.
+  - Le plan porte ces versions et le digest.
+  - `python-prepare` (réseau) :
+    - Installe `requirements.txt`, puis le projet (`pyproject.toml` ou `setup.py`, en mode éditable si possible).
+    - Le code du dépôt pouvant s'exécuter à ce moment, tous ses processus sont ensuite tués (`kill -9 -1`). Les outils sont ensuite réinstallés dans des dossiers neufs, avec l'interpréteur de l'image en mode isolé (`-I`).
+    - La liste des dépendances à auditer est lue dans les métadonnées installées. Un paquet installé depuis un dossier, une URL ou un VCS (le projet lui-même) n'est pas audité comme un paquet `PyPI`.
+    - pytest et coverage sont ajoutés en fin de `sys.path` du projet : les versions du projet restent prioritaires.
+  - `python-test` (hors réseau) : `coverage run --source=. -m pytest`, rapport JUnit et totaux de couverture.
+  - `python-bandit` (hors réseau) : `B101` (`assert`) est ignoré, les dossiers exclus de la détection aussi.
+  - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit sans résolution (`--no-deps --disable-pip`). Si l'installation du projet a échoué, l'inventaire est incomplet : l'audit est `not_run` (`dependencies_not_installed`), comme les tests.
+- **Normalisation** :
+  - Chaque étape d'outil écrit une ligne JSON de résumé sur un descripteur fermé pour les outils et le code du dépôt.
+  - Ce résumé est produit par un script de la bibliothèque standard (`summarize.py`), exécuté par l'interpréteur de l'image.
+  - `python::normalize` le valide strictement : champs inconnus refusés, comptes cohérents avec le code de sortie, textes bornés et neutralisés.
+  - Le résultat est une `Observation` : outil, issue (`completed` ou `not_run` et sa raison), comptes de tests, couverture (mesure, sans seuil), constats (échec de test, problème de code, vulnérabilité ; 200 au plus, total conservé).
+  - Toute issue anormale (délai, mémoire, arrêt, sortie tronquée ou inattendue, préparation absente, dépendances du projet non installées, aucun test) donne `not_run`, jamais un constat. Le moteur (T10) en déduira les statuts des contrôles.
+- **Fixtures de qualification** (`tests/fixtures/qualification`) :
+  - un projet aux anomalies connues : test en échec, `B602`, `urllib3` vulnérable ;
+  - un projet dont l'installation échoue (tests et audit `not_run`) ;
+  - un projet témoin sans constat.
+  - Le test les qualifie sur Docker réel, en CI comprise.
+
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 

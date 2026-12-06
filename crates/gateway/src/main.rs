@@ -10,7 +10,7 @@ use qmp_gateway::{
     git::{GitConfig, GitOps},
     server,
 };
-use qmp_runner::{Runner, RunnerConfig, StepRegistry};
+use qmp_runner::{Runner, RunnerConfig};
 
 #[derive(Debug, Parser)]
 #[command(name = "qmp-gateway", about = "Passerelle hote de Qualif-my-Project")]
@@ -36,8 +36,8 @@ struct Args {
     /// Client Docker.
     #[arg(long, default_value = "docker")]
     docker: PathBuf,
-    /// Image autorisée, épinglée par digest `nom@sha256:...` (répétable). Sans image autorisée,
-    /// aucune étape conteneurisée ne peut s'exécuter.
+    /// Image autorisée en plus de celles des adaptateurs, épinglée par digest `nom@sha256:...`
+    /// (répétable).
     #[arg(long = "allow-image", value_parser = parse_image)]
     allowed_images: Vec<ImageDigest>,
 }
@@ -59,8 +59,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut runner_cfg =
-        RunnerConfig::new(args.allowed_images.into_iter().collect::<BTreeSet<_>>());
+    // Images des adaptateurs (épinglées dans le code) et images ajoutées explicitement.
+    let allowed: BTreeSet<ImageDigest> = qmp_adapters::REGISTRY
+        .iter()
+        .filter_map(|a| a.image_digest)
+        .filter_map(|d| ImageDigest::try_from(d.to_owned()).ok())
+        .chain(args.allowed_images)
+        .collect();
+    let mut runner_cfg = RunnerConfig::new(allowed);
     runner_cfg.docker = args.docker;
     let gateway = match Runner::new(runner_cfg) {
         Ok(runner) => {
@@ -73,7 +79,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            Gateway::new(ops).with_runner(runner, StepRegistry::v1())
+            Gateway::new(ops).with_runner(runner, qmp_adapters::step_registry())
         }
         Err(e) => {
             eprintln!("qmp-gateway: {e} : operations Git seules");
