@@ -243,6 +243,16 @@ pub struct Approval {
     pub widened: Vec<Permission>,
 }
 
+/// Plan courant d'une campagne et état de son approbation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanView {
+    pub plan: CampaignPlan,
+    /// SHA-256 du plan sérialisé : à renvoyer pour l'approuver.
+    pub sha256: ArtifactRef,
+    pub approval: Approval,
+}
+
 /// État public d'une campagne, avec son plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -252,10 +262,9 @@ pub struct Campaign {
     pub commit_sha: CommitSha,
     pub scope: CampaignScope,
     pub state: CampaignState,
-    pub plan: CampaignPlan,
-    /// SHA-256 du plan sérialisé : à renvoyer pour l'approuver.
-    pub plan_sha256: ArtifactRef,
-    pub approval: Approval,
+    /// Absent après une purge : le plan et son approbation sont supprimés avec la campagne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planning: Option<PlanView>,
 }
 
 /// Sort d'un document reçu.

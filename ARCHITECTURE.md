@@ -97,6 +97,8 @@ Implémenté en T05 :
   - Une révision (en attente ou en pause) conserve l'approbation. La reprise est refusée si le plan élargit une permission : périmètre exécuté, outils, images, téléchargements, réseau, ressources, fournisseurs IA, données cloud.
   - Les vérifications et la transition se font dans une même transaction.
   - En pause, approuver n'entraîne pas la reprise.
+  - La purge supprime le plan courant et le plan approuvé ; une campagne purgée n'expose plus de plan.
+- **Détection** : coût linéaire en nombre de chemins (rattachement de chaque chemin à son composant par ses dossiers ancêtres), pour rester borné sur les instantanés de 100 000 fichiers.
 
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.

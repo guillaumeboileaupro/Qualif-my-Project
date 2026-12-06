@@ -65,8 +65,8 @@ async fn a_mixed_repository_gets_an_explicit_deterministic_plan_awaiting_approva
     assert_eq!(status, StatusCode::CREATED, "{campaign}");
     assert_valid("campaign", &campaign);
     assert_eq!(campaign["state"], "awaiting_approval");
-    assert_eq!(campaign["approval"]["required"], true);
-    let plan = &campaign["plan"];
+    assert_eq!(campaign["planning"]["approval"]["required"], true);
+    let plan = &campaign["planning"]["plan"];
     let components: Vec<(&str, &str)> = plan["components"]
         .as_array()
         .into_iter()
@@ -96,7 +96,7 @@ async fn a_mixed_repository_gets_an_explicit_deterministic_plan_awaiting_approva
     // Même dépôt, même demande : même plan, même empreinte.
     let (_, again) = create(&env, &request).await;
     assert_ne!(again["id"], campaign["id"]);
-    assert_eq!(again["plan_sha256"], campaign["plan_sha256"]);
+    assert_eq!(again["planning"]["sha256"], campaign["planning"]["sha256"]);
     let (status, read) = get(&env.app, &uri(&campaign, "")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read, campaign);
@@ -146,7 +146,7 @@ async fn only_the_exact_plan_read_can_be_approved_once() {
                 "scope": {"mode": "custom", "axes": ["functional"], "components": ["api"]}}),
     )
     .await;
-    let read_sha = campaign["plan_sha256"].clone();
+    let read_sha = campaign["planning"]["sha256"].clone();
 
     // Le plan change entre la lecture et l'approbation : l'ancienne empreinte est refusée.
     let (status, revised) = post(
@@ -156,19 +156,19 @@ async fn only_the_exact_plan_read_can_be_approved_once() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{revised}");
-    assert_ne!(revised["plan_sha256"], read_sha);
+    assert_ne!(revised["planning"]["sha256"], read_sha);
     let (status, body) = approve(&env, &campaign, &read_sha).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["code"], "plan_mismatch");
 
-    let (status, approved) = approve(&env, &campaign, &revised["plan_sha256"]).await;
+    let (status, approved) = approve(&env, &campaign, &revised["planning"]["sha256"]).await;
     assert_eq!(status, StatusCode::OK, "{approved}");
     assert_valid("campaign", &approved);
     assert_eq!(approved["state"], "running");
-    assert_eq!(approved["approval"]["required"], false);
+    assert_eq!(approved["planning"]["approval"]["required"], false);
     assert_eq!(
-        approved["approval"]["approved_plan_sha256"],
-        revised["plan_sha256"]
+        approved["planning"]["approval"]["approved_plan_sha256"],
+        revised["planning"]["sha256"]
     );
     // En cours : plus de révision, et la reprise n'a pas de sens.
     let (status, body) = post(
@@ -198,7 +198,7 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
                 "scope": {"mode": "custom", "axes": ["functional"], "components": ["api"]}}),
     )
     .await;
-    let (status, _) = approve(&env, &campaign, &campaign["plan_sha256"]).await;
+    let (status, _) = approve(&env, &campaign, &campaign["planning"]["sha256"]).await;
     assert_eq!(status, StatusCode::OK);
     let id = CampaignId(
         Uuid::parse_str(campaign["id"].as_str().unwrap_or_default())
@@ -220,9 +220,9 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
     .await;
     assert_eq!(status, StatusCode::OK, "{revised}");
     assert_eq!(revised["state"], "paused");
-    assert_eq!(revised["approval"]["required"], true);
+    assert_eq!(revised["planning"]["approval"]["required"], true);
     assert_eq!(
-        revised["approval"]["widened"],
+        revised["planning"]["approval"]["widened"],
         json!(["scope", "tools", "images", "downloads", "ai_providers"])
     );
     let (status, body) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;
@@ -230,7 +230,7 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
     assert_eq!(body["code"], "approval_required");
 
     // Nouvelle approbation : la campagne reste en pause, la reprise est un acte distinct.
-    let (status, approved) = approve(&env, &campaign, &revised["plan_sha256"]).await;
+    let (status, approved) = approve(&env, &campaign, &revised["planning"]["sha256"]).await;
     assert_eq!(status, StatusCode::OK, "{approved}");
     assert_eq!(approved["state"], "paused");
     let (status, resumed) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;

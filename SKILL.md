@@ -30,10 +30,10 @@ Toutes les requêtes portent `Authorization: Bearer <jeton>` et `Content-Type: a
    - `{"mode":"automatic"}` : tous les axes, tous les composants détectés ;
    - `{"mode":"custom","axes":["security"],"components":["api"]}` : axes choisis, composants facultatifs (racines du plan, `.` pour la racine du dépôt).
    - `ai` est facultatif, par exemple `{"providers":["ollama"]}`. Pour `claude_code` ou `codex`, `"cloud_data_consent":true` est obligatoire et ne doit venir que d'un accord explicite de l'utilisateur, jamais d'une déduction du skill.
-   - La réponse (`campaign.json`) contient le plan : composants, technologies non vérifiées, contrôles, outils, images, téléchargements, réseau, budget et IA.
+   - La réponse (`campaign.json`) contient `planning` : le plan (composants, technologies non vérifiées, contrôles, outils, images, téléchargements, réseau, budget et IA), son empreinte `sha256` et l'état `approval`.
    - **Présenter ce plan à l'utilisateur tel quel.** Les technologies `unverified` et les contrôles `not_verified` ne seront pas vérifiés : le dire.
-   - **Ne jamais approuver à la place de l'utilisateur.** L'approbation (`POST /v1/campaigns/{id}/approve` avec `{"plan_sha256":"..."}`) appartient à l'utilisateur. Elle ne vaut que pour l'empreinte exacte du plan lu (`plan_mismatch` sinon).
-   - Une révision (`POST /v1/campaigns/{id}/plan`) qui élargit les permissions (`approval.widened`) exige une nouvelle approbation avant toute reprise (`approval_required`).
+   - **Ne jamais approuver à la place de l'utilisateur.** L'approbation (`POST /v1/campaigns/{id}/approve` avec `{"plan_sha256":"<planning.sha256>"}`) appartient à l'utilisateur. Elle ne vaut que pour l'empreinte exacte du plan lu (`plan_mismatch` sinon).
+   - Une révision (`POST /v1/campaigns/{id}/plan`) qui élargit les permissions (`planning.approval.widened`) exige une nouvelle approbation avant toute reprise (`approval_required`).
 6. **Suivre l'état** : signaler les quotas et les erreurs, et ne reprendre qu'une campagne existante. Ne déclencher ni correction ni publication sans accord.
 7. **Restituer** les résultats avec leurs preuves et leurs limites. Proposer l'intégration des tests dans une PR séparée si l'utilisateur le demande.
 

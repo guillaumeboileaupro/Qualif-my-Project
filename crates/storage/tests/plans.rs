@@ -8,7 +8,7 @@ use qmp_contracts::{
     plan::{AiProvider, CampaignPlan, Permission},
 };
 use qmp_domain::{CampaignState, CommitSha, RepoSlug};
-use qmp_storage::{Storage, StorageError, VersionId};
+use qmp_storage::{PurgeOptions, Storage, StorageError, VersionId};
 use serde_json::json;
 use sqlx::{Connection, SqliteConnection};
 use tempfile::TempDir;
@@ -214,4 +214,46 @@ async fn a_tampered_plan_is_detected_on_read() {
         storage.approve_plan(id, &sha).await,
         Err(StorageError::Corrupted(_))
     ));
+}
+
+#[tokio::test]
+async fn purging_a_campaign_deletes_its_current_and_approved_plans() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let (storage, version) = setup(dir.path()).await;
+    let (id, sha) = create(&storage, version, &plan(2, &[AiProvider::Ollama])).await;
+    storage
+        .approve_plan(id, &sha)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage
+        .transition_campaign(id, CampaignState::Completed)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let manifest = storage
+        .put_artifact(id, &b"manifeste d'export"[..])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage
+        .record_verified_export(id, &manifest)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage
+        .purge_campaign(id, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state(&storage, id).await, CampaignState::Purged);
+    assert!(matches!(
+        storage.campaign_plan(id).await,
+        Err(StorageError::NotFound(_))
+    ));
+    storage.close().await;
+    let url = format!("sqlite://{}", dir.path().join(Storage::DB_FILE).display());
+    let mut conn = SqliteConnection::connect(&url)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM campaign_plans")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(left, 0);
 }

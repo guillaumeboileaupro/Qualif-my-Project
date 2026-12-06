@@ -55,38 +55,52 @@ fn is_excluded(path: &str) -> bool {
     segments.iter().any(|s| EXCLUDED_DIRS.contains(s))
 }
 
-fn root_file(root: &ComponentRoot, name: &str) -> String {
-    if root.as_str() == "." {
-        name.to_owned()
-    } else {
-        format!("{}/{name}", root.as_str())
-    }
+/// Dossiers ancêtres stricts d'un chemin, du plus proche à la racine (`.`).
+/// `a/b/c.rs` donne `a/b`, `a`, `.` ; `.` n'en a aucun.
+fn strict_ancestors(path: &str) -> impl Iterator<Item = &str> {
+    let mut current = (path != ".").then_some(path);
+    std::iter::from_fn(move || {
+        let next = current?.rsplit_once('/').map_or(".", |(dir, _)| dir);
+        current = (next != ".").then_some(next);
+        Some(next)
+    })
+}
+
+/// Racine (parmi `roots`, deux à deux non imbriquées) qui contient `path`, s'il y en a une.
+fn owner<'r>(roots: &BTreeSet<&'r str>, path: &str) -> Option<&'r str> {
+    strict_ancestors(path).find_map(|dir| roots.get(dir).copied())
 }
 
 /// Composants d'un adaptateur : un dossier contenant un manifeste, sauf s'il est déjà sous un
-/// autre dossier à manifeste du même écosystème (membre d'espace de travail).
-fn components_of(adapter: &AdapterSpec, paths: &[&RelativeDocPath]) -> Vec<DetectedComponent> {
+/// autre dossier à manifeste du même écosystème (membre d'espace de travail). Coût linéaire en
+/// nombre de chemins (fois la profondeur) : chaque chemin est rattaché à sa racine par ses
+/// ancêtres, sans comparaison entre racines.
+fn components_of<'a>(
+    adapter: &AdapterSpec,
+    paths: &[&'a RelativeDocPath],
+) -> (Vec<DetectedComponent>, BTreeSet<&'a str>) {
     let dirs: BTreeSet<&str> = paths
         .iter()
         .map(|p| p.as_str())
         .filter(|p| adapter.manifests.contains(&file_name(p)))
         .map(parent)
         .collect();
-    let roots = dirs.iter().filter_map(|dir| {
-        let root = ComponentRoot::try_from((*dir).to_owned()).ok()?;
-        let nested = dirs.iter().any(|other| {
-            *other != *dir
-                && ComponentRoot::try_from((*other).to_owned()).is_ok_and(|o| o.contains(dir))
-        });
-        (!nested).then_some(root)
-    });
-    roots
-        .map(|root| {
-            let subtree: Vec<&RelativeDocPath> = paths
-                .iter()
-                .copied()
-                .filter(|p| root.contains(p.as_str()))
-                .collect();
+    let roots: BTreeSet<&str> = dirs
+        .iter()
+        .copied()
+        .filter(|dir| !strict_ancestors(dir).any(|a| dirs.contains(a)))
+        .collect();
+    let mut subtrees: BTreeMap<&str, Vec<&RelativeDocPath>> =
+        roots.iter().map(|r| (*r, Vec::new())).collect();
+    for path in paths {
+        if let Some(root) = owner(&roots, path.as_str()) {
+            subtrees.entry(root).or_default().push(path);
+        }
+    }
+    let components = subtrees
+        .into_iter()
+        .filter_map(|(root, subtree)| {
+            let root = ComponentRoot::try_from(root.to_owned()).ok()?;
             let named = |names: &[&str]| -> Vec<RelativeDocPath> {
                 subtree
                     .iter()
@@ -94,13 +108,15 @@ fn components_of(adapter: &AdapterSpec, paths: &[&RelativeDocPath]) -> Vec<Detec
                     .map(|p| (*p).clone())
                     .collect()
             };
-            let has_root_file = |name: &str| {
-                let wanted = root_file(&root, name);
-                subtree.iter().any(|p| p.as_str() == wanted)
-            };
+            let root_files: BTreeSet<&str> = subtree
+                .iter()
+                .map(|p| p.as_str())
+                .filter(|p| parent(p) == root.as_str())
+                .map(file_name)
+                .collect();
             let marker = adapter
                 .language_marker
-                .and_then(|(name, language)| has_root_file(name).then_some(language));
+                .and_then(|(name, language)| root_files.contains(name).then_some(language));
             let by_sources = subtree
                 .iter()
                 .filter_map(|p| {
@@ -116,21 +132,22 @@ fn components_of(adapter: &AdapterSpec, paths: &[&RelativeDocPath]) -> Vec<Detec
             let mut frameworks: Vec<_> = adapter
                 .frameworks
                 .iter()
-                .filter(|(name, _)| has_root_file(name))
+                .filter(|(name, _)| root_files.contains(name))
                 .map(|(_, f)| *f)
                 .collect();
             frameworks.sort_unstable();
             frameworks.dedup();
-            DetectedComponent {
+            Some(DetectedComponent {
                 language: marker.or(by_sources).unwrap_or(adapter.language),
                 manifests: named(adapter.manifests),
                 lockfiles: named(adapter.lockfiles),
                 frameworks,
                 selected: true,
                 root,
-            }
+            })
         })
-        .collect()
+        .collect();
+    (components, roots)
 }
 
 /// Ajoute un fichier à la technologie non vérifiée `(language, reason)`.
@@ -153,15 +170,13 @@ pub fn detect<'a>(files: impl IntoIterator<Item = &'a RelativeDocPath>) -> Detec
     paths.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     paths.dedup_by(|a, b| a.as_str() == b.as_str());
 
-    let mut components: Vec<(usize, DetectedComponent)> = REGISTRY
-        .iter()
-        .enumerate()
-        .flat_map(|(i, adapter)| {
-            components_of(adapter, &paths)
-                .into_iter()
-                .map(move |c| (i, c))
-        })
-        .collect();
+    let mut components = Vec::new();
+    let mut roots_by_adapter = Vec::with_capacity(REGISTRY.len());
+    for adapter in &REGISTRY {
+        let (found, roots) = components_of(adapter, &paths);
+        components.extend(found);
+        roots_by_adapter.push(roots);
+    }
 
     let mut unverified: BTreeMap<(Language, UnverifiedReason), Vec<&RelativeDocPath>> =
         BTreeMap::new();
@@ -191,10 +206,7 @@ pub fn detect<'a>(files: impl IntoIterator<Item = &'a RelativeDocPath>) -> Detec
             let Some((_, language)) = adapter.sources.iter().find(|(e, _)| *e == ext) else {
                 continue;
             };
-            let covered = components
-                .iter()
-                .any(|(owner, c)| *owner == i && c.root.contains(path.as_str()));
-            if !covered {
+            if owner(&roots_by_adapter[i], path.as_str()).is_none() {
                 note(
                     &mut unverified,
                     *language,
@@ -205,9 +217,9 @@ pub fn detect<'a>(files: impl IntoIterator<Item = &'a RelativeDocPath>) -> Detec
         }
     }
 
-    components.sort_by(|(_, a), (_, b)| (&a.root, a.language).cmp(&(&b.root, b.language)));
+    components.sort_by(|a, b| (&a.root, a.language).cmp(&(&b.root, b.language)));
     Detection {
-        components: components.into_iter().map(|(_, c)| c).collect(),
+        components,
         unverified: unverified
             .into_iter()
             .map(|((language, reason), files)| UnverifiedTechnology {
@@ -336,6 +348,36 @@ mod tests {
         ]));
         assert_eq!(roots(&d), vec![(".", Language::Python)]);
         assert!(d.unverified.is_empty(), "{:?}", d.unverified);
+    }
+
+    #[test]
+    fn strict_ancestors_walk_up_to_the_repository_root() {
+        assert_eq!(
+            strict_ancestors("a/b/c.rs").collect::<Vec<_>>(),
+            vec!["a/b", "a", "."]
+        );
+        assert_eq!(strict_ancestors("a").collect::<Vec<_>>(), vec!["."]);
+        assert_eq!(strict_ancestors(".").count(), 0);
+    }
+
+    #[test]
+    fn many_sibling_manifests_are_detected_in_linear_time() {
+        // Limite de la passerelle : 100 000 fichiers. Une comparaison de chaque racine à toutes
+        // les autres prendrait ici des minutes ; le rattachement par ancêtres, quelques dixièmes.
+        let names: Vec<String> = (0..50_000)
+            .flat_map(|i| [format!("p{i:05}/package.json"), format!("p{i:05}/i.js")])
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let files = paths(&refs);
+        let start = std::time::Instant::now();
+        let d = detect(&files);
+        assert_eq!(d.components.len(), 50_000);
+        assert!(d.unverified.is_empty());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

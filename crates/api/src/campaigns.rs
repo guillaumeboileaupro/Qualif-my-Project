@@ -18,11 +18,11 @@ use axum::{
 use qmp_contracts::{
     api::{
         AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignScope,
-        CreateCampaignRequest, ErrorCode, ProjectId, RevisePlanRequest,
+        CreateCampaignRequest, ErrorCode, PlanView, ProjectId, RevisePlanRequest,
     },
     plan::{CampaignPlan, ResourceBudget},
 };
-use qmp_domain::CommitSha;
+use qmp_domain::{CampaignState, CommitSha};
 use qmp_engine::PlanError;
 use qmp_storage::{CampaignRecord, StorageError};
 use uuid::Uuid;
@@ -119,26 +119,33 @@ async fn plan_for(
     Ok((version, plan))
 }
 
-/// Vue publique : campagne, plan courant et état d'approbation.
+/// Vue publique : campagne, plan courant et état d'approbation (absents après purge).
 async fn view(state: &AppState, record: CampaignRecord) -> Result<Campaign, Failure> {
-    let stored = state
-        .storage
-        .campaign_plan(record.id)
-        .await
-        .map_err(campaign_failure)?;
-    let approval = qmp_engine::approval(
-        &stored.plan,
-        stored.approved.as_ref().map(|(plan, sha)| (plan, sha)),
-    );
+    let planning = if record.state == CampaignState::Purged {
+        None
+    } else {
+        let stored = state
+            .storage
+            .campaign_plan(record.id)
+            .await
+            .map_err(campaign_failure)?;
+        let approval = qmp_engine::approval(
+            &stored.plan,
+            stored.approved.as_ref().map(|(plan, sha)| (plan, sha)),
+        );
+        Some(PlanView {
+            plan: stored.plan,
+            sha256: stored.sha256,
+            approval,
+        })
+    };
     Ok(Campaign {
         id: record.id,
         project_id: record.project_id,
         commit_sha: record.commit_sha,
         scope: record.scope,
         state: record.state,
-        plan: stored.plan,
-        plan_sha256: stored.sha256,
-        approval,
+        planning,
     })
 }
 
