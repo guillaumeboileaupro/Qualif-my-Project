@@ -1,0 +1,8 @@
+{
+  "name": "qmp-node-tools",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "c8": "12.0.0"
+  }
+}

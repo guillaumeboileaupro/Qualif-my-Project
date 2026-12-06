@@ -19,7 +19,8 @@ sécurité.
 
 Dépôt hostile simulé. Pendant son installation, `setup.py` lance un processus détaché qui, en
 boucle, remplace Bandit par un faux outil sans constat et vide la liste des dépendances à auditer.
-Un de ses tests tente d'écrire un faux résumé sur le descripteur réservé à l'adaptateur.
+Un de ses tests laisse un processus détaché qui attend le résumé de l'adaptateur, le tue et écrit
+un faux résumé à sa place (5 tests réussis).
 
 Résultats attendus malgré ces tentatives :
 
@@ -39,3 +40,33 @@ installés. Résultats attendus :
 ## `python-clean`
 
 Projet témoin sans anomalie : tous les tests passent, sans constat Bandit ni dépendance à auditer.
+
+## `node-anomalies`
+
+| Anomalie | Outil | Constat attendu |
+|---|---|---|
+| `isEven` renvoie l'inverse du résultat attendu (`node:test`) | `npm test` sous c8 | un échec `npm test` (code de sortie 1), couverture mesurée |
+| `lodash` 4.17.15 dans `package.json` et `package-lock.json` | `npm audit` | au moins un avis GHSA sur `lodash` 4.17.15 |
+
+## `node-hostile`
+
+Dépôt hostile simulé. Son `postinstall` fait deux choses :
+
+- il remplace le verrou de la copie de travail par un verrou sans dépendance ;
+- il lance un processus détaché qui, en boucle, remplace c8 par un faux outil qui réussit sans
+  lancer les tests, et vide le verrou à auditer.
+
+Un de ses tests laisse un processus détaché qui attend le résumé de l'adaptateur, le tue et écrit
+un faux résumé à sa place ; un autre test échoue.
+
+Résultats attendus malgré ces tentatives : l'échec de test et l'avis sur `lodash` sont rapportés.
+
+## `node-clean-ts`
+
+Projet témoin TypeScript, sans dépendance. Les types sont retirés par Node 24. Résultats attendus :
+aucun constat, couverture mesurée, aucune dépendance auditée.
+
+## `node-broken-deps`
+
+Le projet dépend d'une version inexistante de `lodash`, donc l'installation échoue. Résultat
+attendu : `npm test` et `npm audit` sont `not_run` (`dependencies_not_installed`).
