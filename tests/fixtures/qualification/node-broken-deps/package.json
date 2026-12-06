@@ -1,0 +1,11 @@
+{
+  "name": "qmp-fixture-node-broken-deps",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "999.0.0"
+  }
+}

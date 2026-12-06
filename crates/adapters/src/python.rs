@@ -7,19 +7,25 @@
 //!   projet lui-même s'il a un `pyproject.toml` ou un `setup.py`). Le code du dépôt peut s'exécuter
 //!   à ce moment ; tous ses processus sont ensuite tués et les outils sont réinstallés dans des
 //!   dossiers neufs, pour qu'il ne puisse pas les altérer. La liste des dépendances à auditer est
-//!   lue dans les métadonnées installées par l'interpréteur de l'image (`python -I`).
-//! - `python-test` (hors réseau) : `coverage run -m pytest` sur le composant.
+//!   lue dans les métadonnées installées par l'interpréteur de l'image (`python -I`). Les fichiers
+//!   que l'installation a créés ou modifiés dans le composant (extensions compilées, fichiers
+//!   générés) sont archivés et remis en place avant les tests.
+//! - `python-test` (hors réseau) : `coverage run -m pytest` sur le composant, puis arrêt de tous
+//!   les processus restants avant le résumé (un processus détaché par les tests ne peut ni le
+//!   remplacer ni l'interrompre).
 //! - `python-bandit` (hors réseau) : analyse statique (B101, `assert`, ignoré : bruit des tests).
 //! - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit des dépendances installées ;
 //!   non exécuté si l'installation du projet a échoué (inventaire incomplet).
 //!
 //! Chaque étape écrit une seule ligne JSON de résumé sur sa sortie standard (descripteur réservé,
-//! fermé pour les outils et le code du dépôt) ; tout le reste part sur la sortie d'erreur.
-//! [`normalize`] valide strictement ce résumé : toute sortie inattendue donne un outil non
-//! exécuté, jamais un constat inventé.
+//! fermé pour les outils et le code du dépôt) ; tout le reste part sur la sortie d'erreur. Le
+//! code du dépôt peut encore rouvrir ce descripteur (`/proc/1/fd/3`) pendant les tests : il peut
+//! alors ajouter des lignes, mais pas remplacer le résumé, écrit après l'arrêt de ses processus.
+//! [`normalize`] valide strictement ce résumé : toute sortie inattendue (dont plusieurs lignes)
+//! donne un outil non exécuté, jamais un constat inventé.
 
 use qmp_contracts::{
-    gateway::{RunOutcome, RunReport, StepId},
+    gateway::{RunReport, StepId},
     plan::Tool,
 };
 use qmp_runner::{Deps, Step};
@@ -31,6 +37,7 @@ use crate::{
         Coverage, FailureKind, Finding, Level, MAX_FINDINGS, NotRunReason, Observation, TestCounts,
         ToolOutcome, clean,
     },
+    summary::{step, summary_line},
 };
 
 /// Image d'exécution, épinglée par digest (`python:3.13-slim`, Python 3.13.18).
@@ -82,6 +89,15 @@ site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("purelib", vars=
 rm -f "$site/zz-qmp-testtools.pth"
 python -I -c "$1" freeze "$site" > "$D/qmp/frozen.txt" || exit 25
 echo /work/deps/testtools > "$site/zz-qmp-testtools.pth" || exit 25
+# Fichiers créés ou modifiés par l'installation dans la copie de travail (sorties de build) :
+# conservés pour les tests, qui repartent d'une copie neuve de la source.
+rm -rf "$D/overlay" && mkdir "$D/overlay" || exit 26
+find . -type f -print > /tmp/qmp-files.txt || exit 26
+while IFS= read -r f; do
+  if [ ! -f "/src/$QMP_COMPONENT/$f" ] || ! cmp -s "$f" "/src/$QMP_COMPONENT/$f"; then
+    mkdir -p "$D/overlay/$(dirname "$f")" && cp -p "$f" "$D/overlay/$f" || exit 26
+  fi
+done < /tmp/qmp-files.txt
 tar -C "$D" -cf - . >&3
 "#;
 
@@ -90,9 +106,11 @@ const TEST_SCRIPT: &str = r#"set -u
 D=/work/deps
 [ -f "$D/qmp/project-status" ] || { echo '{"tool":"pytest","error":"not_prepared"}'; exit 0; }
 exec 3>&1 1>&2
+[ ! -d "$D/overlay" ] || cp -pR "$D/overlay/." . || exit 27
 "$D/venv/bin/python" -m coverage run --data-file=/tmp/qmp-cov --source=. -m pytest -p no:cacheprovider -q --junitxml=/tmp/qmp-junit.xml 3>&-
 rc=$?
 "$D/venv/bin/python" -m coverage json --data-file=/tmp/qmp-cov -o /tmp/qmp-cov.json -q 3>&-
+kill -9 -1 2>/dev/null
 python -I -c "$1" test "$rc" /tmp/qmp-junit.xml /tmp/qmp-cov.json "$D/qmp/project-status" >&3
 "#;
 
@@ -119,21 +137,6 @@ else
 fi
 python -I -c "$1" audit "$rc" /tmp/qmp-audit.json "$D/qmp/project-status" >&3
 "#;
-
-fn step(script: &str, params: &[&str], network: bool, deps: Deps) -> Step {
-    let mut argv = vec![
-        "sh".to_owned(),
-        "-c".to_owned(),
-        script.to_owned(),
-        "qmp-python".to_owned(),
-    ];
-    argv.extend(params.iter().map(|a| (*a).to_owned()));
-    Step {
-        argv,
-        network,
-        deps,
-    }
-}
 
 fn id(name: &str) -> StepId {
     // Identifiants constants, conformes au motif (vérifié par les tests).
@@ -195,24 +198,7 @@ pub const fn version(tool: Tool) -> Option<&'static str> {
     }
 }
 
-/// La préparation a-t-elle produit les dépendances ?
-#[must_use]
-pub const fn prepared(report: &RunReport) -> bool {
-    matches!(report.outcome, RunOutcome::Exited)
-        && matches!(report.exit_code, Some(0))
-        && report.prepared_bytes.is_some()
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NotPrepared {
-    #[allow(dead_code)]
-    tool: String,
-    error: String,
-    #[allow(dead_code)]
-    #[serde(default)]
-    exit_code: Option<i32>,
-}
+pub use crate::summary::prepared;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -296,34 +282,6 @@ fn level(text: &str) -> Level {
 
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// Ligne de résumé unique, ou raison de l'absence de rapport exploitable.
-fn summary_line(report: &RunReport) -> Result<&str, NotRunReason> {
-    match report.outcome {
-        RunOutcome::Exited => {}
-        RunOutcome::TimedOut => return Err(NotRunReason::TimedOut),
-        RunOutcome::OutOfMemory => return Err(NotRunReason::OutOfMemory),
-        RunOutcome::Killed => return Err(NotRunReason::Killed),
-    }
-    if report.exit_code != Some(0) || report.stdout_truncated {
-        return Err(NotRunReason::InvalidOutput);
-    }
-    let line = report
-        .stdout
-        .strip_suffix('\n')
-        .ok_or(NotRunReason::InvalidOutput)?;
-    if line.contains('\n') {
-        return Err(NotRunReason::InvalidOutput);
-    }
-    if let Ok(np) = serde_json::from_str::<NotPrepared>(line) {
-        return Err(if np.error == "not_prepared" {
-            NotRunReason::NotPrepared
-        } else {
-            NotRunReason::ToolError
-        });
-    }
-    Ok(line)
 }
 
 /// Normalise la sortie de l'étape d'un outil Python.

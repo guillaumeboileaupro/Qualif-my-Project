@@ -135,6 +135,8 @@ Implémenté en T07 :
     - La liste des dépendances à auditer est lue dans les métadonnées installées. Un paquet installé depuis un dossier, une URL ou un VCS (le projet lui-même) n'est pas audité comme un paquet `PyPI`.
     - pytest et coverage sont ajoutés en fin de `sys.path` du projet : les versions du projet restent prioritaires.
   - `python-test` (hors réseau) : `coverage run --source=. -m pytest`, rapport JUnit et totaux de couverture.
+    - Depuis T08, tous les processus restants sont arrêtés avant le résumé.
+    - Le code du dépôt peut rouvrir le descripteur réservé (`/proc/1/fd/3`) et y ajouter des lignes : la sortie devient alors invalide (`not_run`). Il ne peut ni remplacer le résumé ni l'interrompre, car un résumé interrompu donne aussi un code non nul.
   - `python-bandit` (hors réseau) : `B101` (`assert`) est ignoré, les dossiers exclus de la détection aussi.
   - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit sans résolution (`--no-deps --disable-pip`). Si l'installation du projet a échoué, l'inventaire est incomplet : l'audit est `not_run` (`dependencies_not_installed`), comme les tests.
 - **Normalisation** :
@@ -148,6 +150,27 @@ Implémenté en T07 :
   - un projet dont l'installation échoue (tests et audit `not_run`) ;
   - un projet témoin sans constat.
   - Le test les qualifie sur Docker réel, en CI comprise.
+
+Implémenté en T08 :
+- **Adaptateur JS/TS (`crates/adapters/src/node.rs`)** :
+  - Image `node:24-slim` épinglée par digest (Node 24.23.0, npm 11.21.3) ; la passerelle l'autorise d'office. Le plan porte les versions.
+  - Couverture par c8 12.0.0, figé par son verrou (`crates/adapters/node`) : chaque paquet a une empreinte d'intégrité et vient du registre npm.
+  - TypeScript : le script de test du projet s'en charge, avec son compilateur ou le retrait des types de Node 24.
+  - `node-prepare` (réseau) :
+    - `npm ci` si le composant a un `package-lock.json` ou un `npm-shrinkwrap.json`. Sinon `npm install`, statut `unlocked` : les versions ne sont pas figées.
+    - Les scripts d'installation s'exécutent. Tous les processus sont ensuite tués, puis c8 est réinstallé dans un dossier neuf : `npm ci --ignore-scripts`, configuration utilisateur neutre, registre explicite, cache neuf.
+    - Le verrou à auditer est copié depuis la source en lecture seule (`/src`), donc hors de portée des scripts d'installation. À défaut, c'est celui que `npm install` a produit.
+    - Les `node_modules` sont déplacés dans `/work/deps` pour l'archive, puis remis en place par les étapes suivantes.
+    - Les fichiers créés ou modifiés dans le composant par l'installation (scripts `prepare`, sorties de build) sont repérés par comparaison avec `/src`, archivés, puis remis en place avant les tests. Python fait de même (fichiers générés, extensions compilées). Les fichiers supprimés et les liens créés par l'installation ne sont pas suivis.
+  - `node-test` (hors réseau) : `c8 npm test`, puis arrêt de tous les processus restants avant le résumé. Aucun rapport de test n'est commun aux frameworks : seul le code de sortie est interprété. Un échec donne un constat unique, non localisé, et les comptes de tests restent absents. Le script `test` par défaut de `npm init`, ou son absence, donne `not_run` (`no_tests`).
+  - `node-audit` (réseau vers le registre npm) : `npm audit --package-lock-only` dans un dossier neutre, avec configuration neutre et registre explicite. Un avis produit un constat (identifiant GHSA, version installée lue dans le verrou). Une installation échouée donne `not_run` (`dependencies_not_installed`).
+  - Résumé : `summarize.js`, avec les seuls modules intégrés, exécuté par le Node de l'image. La validation stricte est la même que pour Python : code de sortie cohérent avec les avis, champs inconnus refusés.
+- **Fixtures de qualification** :
+  - `node-anomalies` : test `node:test` en échec, `lodash` 4.17.15 vulnérable.
+  - `node-hostile` : `postinstall` qui remplace c8 par un faux et vide le verrou ; test qui tente de falsifier le résumé.
+  - `node-clean-ts` : témoin TypeScript sans dépendance.
+  - `node-broken-deps` : version de dépendance inexistante.
+  - `node-build-output` et `python-build-output` : fichier généré par l'installation et utilisé par les tests.
 
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.

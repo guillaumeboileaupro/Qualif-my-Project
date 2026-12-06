@@ -5,13 +5,9 @@
 //! Prérequis : l'image Python épinglée et un accès à `PyPI` (préparation, base d'avis). Sans image,
 //! le test s'arrête en le signalant ; avec `QMP_REQUIRE_DOCKER=1` (CI), c'est un échec.
 
-use std::{
-    collections::BTreeSet,
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    process::Command,
-};
+mod common;
+
+use std::path::Path;
 
 use qmp_adapters::{
     observation::{FailureKind, Finding, Level, NotRunReason, Observation, ToolOutcome},
@@ -19,73 +15,27 @@ use qmp_adapters::{
 };
 use qmp_contracts::{
     api::CampaignId,
-    gateway::{ResourceLimits, RunReport},
+    gateway::RunReport,
     plan::{ComponentRoot, Tool},
 };
 use qmp_domain::ImageDigest;
-use qmp_runner::{Job, Runner, RunnerConfig, Step};
+use qmp_runner::{Job, Runner, Step};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+use common::LIMITS;
+
 fn image() -> ImageDigest {
-    ImageDigest::try_from(python::IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"))
+    common::digest(python::IMAGE)
 }
 
 fn runner() -> Option<Runner> {
-    let required = std::env::var_os("QMP_REQUIRE_DOCKER").is_some_and(|v| v == "1");
-    let available = Command::new("docker")
-        .args(["image", "inspect", python::IMAGE])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !available {
-        assert!(
-            !required,
-            "Docker ou l'image {} indisponible",
-            python::IMAGE
-        );
-        eprintln!("IGNORE : Docker ou l'image Python indisponible");
-        return None;
-    }
-    Some(
-        Runner::new(RunnerConfig::new(BTreeSet::from([image()]))).unwrap_or_else(|e| panic!("{e}")),
-    )
+    common::runner(python::IMAGE)
 }
 
-/// Copie un dépôt synthétique comme un instantané scellé (dossiers 0555, fichiers 0444) ; un
-/// fichier `.fixture` reprend son nom réel.
-fn seal(fixture: &str, tmp: &Path) -> PathBuf {
-    fn copy(from: &Path, to: &Path) {
-        fs::create_dir_all(to).unwrap_or_else(|e| panic!("{e}"));
-        for entry in fs::read_dir(from).unwrap_or_else(|e| panic!("{e}")) {
-            let entry = entry.unwrap_or_else(|e| panic!("{e}"));
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let target = to.join(name.strip_suffix(".fixture").unwrap_or(&name));
-            if entry.path().is_dir() {
-                copy(&entry.path(), &target);
-            } else {
-                fs::copy(entry.path(), &target).unwrap_or_else(|e| panic!("{e}"));
-                fs::set_permissions(&target, fs::Permissions::from_mode(0o444))
-                    .unwrap_or_else(|e| panic!("{e}"));
-            }
-        }
-        fs::set_permissions(to, fs::Permissions::from_mode(0o555))
-            .unwrap_or_else(|e| panic!("{e}"));
-    }
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/qualification")
-        .join(fixture);
-    let tree = tmp.join("tree");
-    copy(&from, &tree);
-    tree
+fn seal(fixture: &str, tmp: &Path) -> std::path::PathBuf {
+    common::seal(fixture, tmp)
 }
-
-const LIMITS: ResourceLimits = ResourceLimits {
-    cpu_millis: 2000,
-    memory_mib: 1024,
-    pids: 256,
-    timeout_seconds: 900,
-    scratch_mib: 1024,
-};
 
 struct Qualified {
     prepare: RunReport,
@@ -337,4 +287,17 @@ fn failed_project_installation_makes_tests_and_audit_not_run() {
             "{tool:?} : {report:?}"
         );
     }
+}
+
+/// Les fichiers que l'installation génère dans le projet sont disponibles pour les tests.
+#[test]
+fn build_outputs_of_the_installation_are_available_to_tests() {
+    let Some(runner) = runner() else { return };
+    let q = qualify(&runner, "python-build-output");
+    let tests = by_tool(&q, Tool::Pytest);
+    assert_eq!(
+        tests.tests.map(|c| (c.total, c.passed)),
+        Some((1, 1)),
+        "{tests:?}"
+    );
 }

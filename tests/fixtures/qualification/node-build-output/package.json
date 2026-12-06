@@ -1,0 +1,9 @@
+{
+  "name": "qmp-fixture-node-build-output",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "prepare": "node build.js",
+    "test": "node --test"
+  }
+}

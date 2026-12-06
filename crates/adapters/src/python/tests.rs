@@ -1,6 +1,6 @@
 //! Tests unitaires de l'adaptateur Python : registre d'étapes, verrous et normalisation.
 
-use qmp_contracts::gateway::ResourceLimits;
+use qmp_contracts::gateway::{ResourceLimits, RunOutcome};
 use qmp_domain::ImageDigest;
 
 use super::*;
@@ -59,7 +59,7 @@ fn steps_are_registered_with_the_expected_network_and_dependencies() {
     assert!(audit.network && audit.deps == Deps::Consume);
     // Données passées en paramètres positionnels, après le nom du script : jamais interpolées.
     assert_eq!(&prepare.argv[..2], &["sh", "-c"]);
-    assert_eq!(prepare.argv[3], "qmp-python");
+    assert_eq!(prepare.argv[3], "qmp-step");
     assert_eq!(
         &prepare.argv[4..],
         &[SUMMARIZE, TEST_LOCK, TOOLS_LOCK].map(str::to_owned)

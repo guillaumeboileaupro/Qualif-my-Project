@@ -37,7 +37,9 @@ jobs:
         run: docker pull busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8
       - name: Image Python épinglée (qualification de l'adaptateur Python, T07)
         run: docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-      - name: Tests (dont contrats, fixtures, isolation Docker réelle et qualification Python)
+      - name: Image Node épinglée (qualification de l'adaptateur JS/TS, T08)
+        run: docker pull node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+      - name: Tests (dont contrats, fixtures, isolation Docker réelle et qualification Python et JS/TS)
         env:
           # Sans Docker ou sans l'image, les tests d'isolation échouent au lieu d'être ignorés.
           QMP_REQUIRE_DOCKER: "1"

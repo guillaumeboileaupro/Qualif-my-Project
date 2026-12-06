@@ -1,0 +1,11 @@
+{
+  "name": "qmp-fixture-node-anomalies",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "4.17.15"
+  }
+}

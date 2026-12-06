@@ -1,0 +1,12 @@
+{
+  "name": "qmp-fixture-node-hostile",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "sh tamper.sh",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "4.17.15"
+  }
+}
