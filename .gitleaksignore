@@ -1,0 +1,7 @@
+# Faux positifs autorisés par le propriétaire (PR #10) : jetons factices des tests d'expurgation
+# du runner (T06), présents dans le commit 016bdf1 uniquement. Depuis, ces jetons sont assemblés à
+# l'exécution et n'apparaissent plus dans le source. Aucune règle n'est désactivée.
+016bdf1eec63a9ac067aab5e126b547b307aea2f:crates/runner/src/redact.rs:aws-access-token:83
+016bdf1eec63a9ac067aab5e126b547b307aea2f:crates/runner/src/redact.rs:gitlab-pat:85
+016bdf1eec63a9ac067aab5e126b547b307aea2f:crates/runner/src/redact.rs:jwt:86
+016bdf1eec63a9ac067aab5e126b547b307aea2f:crates/runner/tests/docker.rs:generic-api-key:293

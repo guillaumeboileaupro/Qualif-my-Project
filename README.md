@@ -32,10 +32,13 @@ Passerelle hôte (lancée par l'utilisateur, hors conteneur) :
 ```sh
 install -d -m 700 ~/.local/state/qmp
 cargo run -p qmp-gateway -- --socket ~/.local/state/qmp/gateway.sock \
-  --data-dir ~/.local/share/qmp-gateway --local-root ~/src [--gh /usr/bin/gh]
+  --data-dir ~/.local/share/qmp-gateway --local-root ~/src [--gh /usr/bin/gh] \
+  [--allow-image 'nom@sha256:<digest>' ...]
 ```
+
+Les étapes conteneurisées n'utilisent que les images autorisées par `--allow-image`, épinglées par digest. Sans Docker joignable, la passerelle ne sert que les opérations Git. Au démarrage, elle supprime les conteneurs `qmp` laissés par un arrêt brutal. Les tests d'isolation utilisent `busybox@sha256:b9598f8c…` (`docker pull` préalable). `QMP_REQUIRE_DOCKER=1` transforme son absence en échec, comme en CI.
 
 La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
 
 ## Statut
-T02 à T04 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts et ingestion documentaire. T05 en revue : détection des technologies, plan de campagne et approbation unique. Aucun contrôle n'est encore exécuté (runner Docker : T06). Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 à T05 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique. T06 en revue : exécuteur Docker durci dans la passerelle. Les étapes des adaptateurs (T07-T09) et leur orchestration par le moteur (T10) restent à faire : aucune campagne n'exécute encore de contrôle. Suivre le plan ; aucun commit direct sur main ni push forcé.

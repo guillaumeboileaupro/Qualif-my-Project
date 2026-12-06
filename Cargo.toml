@@ -27,6 +27,7 @@ qmp-storage = { path = "crates/storage" }
 qmp-gateway = { path = "crates/gateway" }
 qmp-adapters = { path = "crates/adapters" }
 qmp-engine = { path = "crates/engine" }
+qmp-runner = { path = "crates/runner" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "=1.0.229", features = ["derive"] }
@@ -45,6 +46,7 @@ sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-toki
 sha2 = "=0.11.3"
 libc = "=0.2.191"
 tempfile = "=3.27.0"
+regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

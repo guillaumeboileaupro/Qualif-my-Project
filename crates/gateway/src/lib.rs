@@ -1,7 +1,10 @@
 //! Passerelle hôte `qmp-gateway` (décision D2).
 //!
 //! - Décodage strict des requêtes : taille, JSON, schéma (bornes incluses), types Rust, version.
-//! - Opérations Git typées ([`git`], T04) ; conteneurs (T06) et CLI IA (T11) répondent `unsupported`.
+//! - Opérations Git typées ([`git`], T04), sérialisées : elles partagent miroirs et instantanés.
+//! - Conteneurs (T06) : étapes du registre figé, exécutées par [`qmp_runner`] sur l'instantané du
+//!   SHA ; plusieurs étapes et un arrêt de campagne peuvent avancer en parallèle.
+//! - CLI IA (T11) : `unsupported`.
 //! - Transport : socket Unix, une requête JSON par connexion ([`server`], [`client`]).
 
 pub mod client;
@@ -9,46 +12,168 @@ pub mod git;
 mod process;
 pub mod server;
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use qmp_contracts::gateway::{
     GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayRequest, GatewayResponse,
     GatewayResult, MAX_GATEWAY_MESSAGE_BYTES,
 };
+use qmp_runner::{Runner, RunnerError, StepRegistry};
 
-use crate::git::GitOps;
+use crate::git::{GitError, GitOps};
+
+/// État de la passerelle partagé par les connexions.
+#[derive(Debug)]
+pub struct Gateway {
+    git: Mutex<GitOps>,
+    runner: Option<Runner>,
+    steps: StepRegistry,
+}
+
+impl Gateway {
+    /// Passerelle Git seule : les opérations de conteneur répondent `runner_unavailable`.
+    #[must_use]
+    pub fn new(git: GitOps) -> Self {
+        Self {
+            git: Mutex::new(git),
+            runner: None,
+            steps: StepRegistry::default(),
+        }
+    }
+
+    /// Ajoute l'exécuteur et son registre figé d'étapes.
+    #[must_use]
+    pub fn with_runner(mut self, runner: Runner, steps: StepRegistry) -> Self {
+        self.runner = Some(runner);
+        self.steps = steps;
+        self
+    }
+
+    fn git<T>(&self, f: impl FnOnce(&GitOps) -> Result<T, GitError>) -> Result<T, Failure> {
+        let ops = self
+            .git
+            .lock()
+            .map_err(|_| Failure::internal("verrou Git"))?;
+        f(&ops).map_err(Failure::from)
+    }
+
+    fn runner(&self) -> Result<&Runner, Failure> {
+        self.runner.as_ref().ok_or(Failure {
+            code: GatewayErrorCode::RunnerUnavailable,
+            message: "moteur Docker non configure ou injoignable".to_owned(),
+            detail: None,
+        })
+    }
+}
+
+/// Échec d'une opération : code stable, message public, détail réservé au journal local.
+struct Failure {
+    code: GatewayErrorCode,
+    message: String,
+    detail: Option<String>,
+}
+
+impl Failure {
+    fn internal(detail: &str) -> Self {
+        Self {
+            code: GatewayErrorCode::Internal,
+            message: "erreur interne de la passerelle".to_owned(),
+            detail: Some(detail.to_owned()),
+        }
+    }
+}
+
+impl From<GitError> for Failure {
+    fn from(error: GitError) -> Self {
+        let detail = match &error {
+            GitError::Internal(d) => Some(d.clone()),
+            _ => None,
+        };
+        Self {
+            code: error.code(),
+            message: error.to_string(),
+            detail,
+        }
+    }
+}
+
+impl From<RunnerError> for Failure {
+    fn from(error: RunnerError) -> Self {
+        let (code, detail) = match &error {
+            RunnerError::ImageNotAllowed => (GatewayErrorCode::ImageNotAllowed, None),
+            RunnerError::ImageUnavailable => (GatewayErrorCode::ImageUnavailable, None),
+            RunnerError::Unavailable => (GatewayErrorCode::RunnerUnavailable, None),
+            RunnerError::Timeout => (GatewayErrorCode::Timeout, None),
+            RunnerError::Internal(d) => (GatewayErrorCode::Internal, Some(d.clone())),
+        };
+        Self {
+            code,
+            message: error.to_string(),
+            detail,
+        }
+    }
+}
+
+fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayResult, Failure> {
+    match operation {
+        GatewayOperation::GitResolve { source, git_ref } => gateway
+            .git(|ops| ops.resolve(source, git_ref))
+            .map(|(commit_sha, github_id)| GatewayResult::GitResolved {
+                commit_sha,
+                github_id,
+            }),
+        GatewayOperation::GitSnapshot { source, commit_sha } => gateway
+            .git(|ops| ops.snapshot(source, commit_sha))
+            .map(|manifest| GatewayResult::GitSnapshot { manifest }),
+        GatewayOperation::RunnerRun {
+            campaign_id,
+            source,
+            commit_sha,
+            image,
+            step,
+            limits,
+        } => {
+            let runner = gateway.runner()?;
+            let step = gateway.steps.get(step).ok_or(Failure {
+                code: GatewayErrorCode::UnknownStep,
+                message: "etape absente du registre".to_owned(),
+                detail: None,
+            })?;
+            // L'instantané est validé pour ce dépôt (et créé au besoin) avant d'être monté.
+            let tree = gateway.git(|ops| {
+                ops.snapshot(source, commit_sha)?;
+                Ok(ops.snapshot_dir(commit_sha).join("tree"))
+            })?;
+            let report = runner.run(*campaign_id, image, &tree, step, *limits)?;
+            Ok(GatewayResult::RunnerFinished { report })
+        }
+        GatewayOperation::RunnerKill { campaign_id } => {
+            let removed = gateway.runner()?.kill_campaign(*campaign_id)?;
+            Ok(GatewayResult::RunnerKilled { removed })
+        }
+        GatewayOperation::RunnerPull { image } => {
+            let env_names = gateway.runner()?.pull(image)?;
+            Ok(GatewayResult::RunnerPulled { env_names })
+        }
+        GatewayOperation::AiInvoke { .. } => Err(Failure {
+            code: GatewayErrorCode::Unsupported,
+            message: "operation non disponible dans cette version".to_owned(),
+            detail: None,
+        }),
+    }
+}
 
 /// Exécute une requête décodée.
 #[must_use]
-pub fn handle(ops: &GitOps, request: &GatewayRequest) -> GatewayResponse {
-    let result = match &request.operation {
-        GatewayOperation::GitResolve { source, git_ref } => {
-            ops.resolve(source, git_ref)
-                .map(|(commit_sha, github_id)| GatewayResult::GitResolved {
-                    commit_sha,
-                    github_id,
-                })
-        }
-        GatewayOperation::GitSnapshot { source, commit_sha } => ops
-            .snapshot(source, commit_sha)
-            .map(|manifest| GatewayResult::GitSnapshot { manifest }),
-        GatewayOperation::RunnerStart { .. }
-        | GatewayOperation::RunnerKill { .. }
-        | GatewayOperation::AiInvoke { .. } => {
-            return GatewayResponse::error(
-                GatewayErrorCode::Unsupported,
-                "operation non disponible dans cette version",
-            );
-        }
-    };
-    match result {
+pub fn handle(gateway: &Gateway, request: &GatewayRequest) -> GatewayResponse {
+    match execute(gateway, &request.operation) {
         Ok(result) => GatewayResponse::ok(result),
-        Err(error) => {
-            if let git::GitError::Internal(detail) = &error {
+        Err(failure) => {
+            if let Some(detail) = failure.detail {
                 // Diagnostic local de la passerelle ; jamais renvoyé au client.
                 eprintln!("qmp-gateway: erreur interne : {detail}");
             }
-            GatewayResponse::error(error.code(), &error.to_string())
+            GatewayResponse::error(failure.code, &failure.message)
         }
     }
 }

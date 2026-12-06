@@ -147,15 +147,22 @@ pub enum GatewayOperation {
         source: ProjectSource,
         commit_sha: CommitSha,
     },
-    /// Lance une étape en conteneur durci, hors réseau ; durcissement non paramétrable.
-    RunnerStart {
+    /// Exécute une étape du registre figé de la passerelle dans un conteneur durci, jusqu'à sa
+    /// fin. L'instantané du SHA est monté en lecture seule et copié dans un espace jetable. Le
+    /// durcissement et le réseau (coupé, sauf étape de préparation du registre) ne sont pas
+    /// paramétrables ; les limites sont plafonnées par la passerelle.
+    RunnerRun {
         campaign_id: CampaignId,
+        source: ProjectSource,
+        commit_sha: CommitSha,
         image: ImageDigest,
         step: StepId,
         limits: ResourceLimits,
     },
     /// Arrête et supprime les conteneurs étiquetés pour la campagne.
     RunnerKill { campaign_id: CampaignId },
+    /// Télécharge une image autorisée, par digest, et inventorie ses variables d'environnement.
+    RunnerPull { image: ImageDigest },
     /// Appelle une CLI IA par abonnement, environnement expurgé, sortie validée par schéma.
     AiInvoke {
         campaign_id: CampaignId,
@@ -234,6 +241,49 @@ pub enum GatewayResult {
     GitSnapshot {
         manifest: SnapshotManifest,
     },
+    RunnerFinished {
+        report: RunReport,
+    },
+    RunnerKilled {
+        /// Conteneurs de la campagne arrêtés et supprimés.
+        removed: u32,
+    },
+    RunnerPulled {
+        /// Noms des variables d'environnement définies par l'image (valeurs jamais transmises).
+        env_names: Vec<String>,
+    },
+}
+
+/// Issue d'une étape conteneurisée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    /// Le processus de l'étape s'est terminé ; voir `exit_code`.
+    Exited,
+    /// Délai dépassé : conteneur tué par le moteur.
+    TimedOut,
+    /// Mémoire dépassée : conteneur tué par le noyau.
+    OutOfMemory,
+    /// Arrêté par une demande `runner_kill`.
+    Killed,
+}
+
+/// Rapport d'exécution. Les sorties sont tronquées et expurgées des secrets reconnus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunReport {
+    pub outcome: RunOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    pub duration_ms: u64,
+    /// Limites réellement appliquées, après plafonnement par la passerelle.
+    pub limits: ResourceLimits,
+    /// Réseau ouvert : étape de préparation du registre.
+    pub network: bool,
 }
 
 /// Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni
@@ -248,6 +298,16 @@ pub enum GatewayErrorCode {
     SnapshotTooLarge,
     Timeout,
     Unsupported,
+    /// Image absente de la liste autorisée de la passerelle.
+    ImageNotAllowed,
+    /// Image autorisée mais absente localement : `runner_pull` d'abord.
+    ImageUnavailable,
+    /// Étape absente du registre figé.
+    UnknownStep,
+    /// Moteur Docker injoignable.
+    RunnerUnavailable,
+    /// Passerelle saturée : réessayer (les demandes d'arrêt restent servies).
+    Busy,
     Internal,
 }
 

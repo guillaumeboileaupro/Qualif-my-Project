@@ -76,13 +76,23 @@ fn gateway_failure(code: GatewayErrorCode) -> Failure {
             ErrorCode::SnapshotTooLarge,
             "depot trop volumineux pour un instantane",
         ),
+        GatewayErrorCode::Busy => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::GatewayUnavailable,
+            "passerelle occupee, reessayer",
+        ),
         GatewayErrorCode::Timeout => (
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::GatewayUnavailable,
             "passerelle : delai depasse, reessayer",
         ),
+        // Codes du runner : aucune opération de conteneur n'est appelée par l'API avant T10.
         GatewayErrorCode::InvalidRequest
         | GatewayErrorCode::Unsupported
+        | GatewayErrorCode::ImageNotAllowed
+        | GatewayErrorCode::ImageUnavailable
+        | GatewayErrorCode::UnknownStep
+        | GatewayErrorCode::RunnerUnavailable
         | GatewayErrorCode::Internal => {
             tracing::error!(?code, "passerelle");
             return internal();

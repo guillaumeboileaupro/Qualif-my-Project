@@ -1,13 +1,16 @@
 //! Binaire `qmp-gateway`, lancé par l'utilisateur sur l'hôte (décision D2). Il porte les
-//! privilèges Git de l'hôte ; l'application ne lui parle que par le socket Unix.
+//! privilèges Git et Docker de l'hôte ; l'application ne lui parle que par le socket Unix.
 
-use std::{path::PathBuf, process::ExitCode, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::Parser;
+use qmp_domain::ImageDigest;
 use qmp_gateway::{
+    Gateway,
     git::{GitConfig, GitOps},
     server,
 };
+use qmp_runner::{Runner, RunnerConfig, StepRegistry};
 
 #[derive(Debug, Parser)]
 #[command(name = "qmp-gateway", about = "Passerelle hote de Qualif-my-Project")]
@@ -30,6 +33,17 @@ struct Args {
     /// Délai maximal d'une commande Git (secondes).
     #[arg(long, default_value_t = 600)]
     timeout_secs: u64,
+    /// Client Docker.
+    #[arg(long, default_value = "docker")]
+    docker: PathBuf,
+    /// Image autorisée, épinglée par digest `nom@sha256:...` (répétable). Sans image autorisée,
+    /// aucune étape conteneurisée ne peut s'exécuter.
+    #[arg(long = "allow-image", value_parser = parse_image)]
+    allowed_images: Vec<ImageDigest>,
+}
+
+fn parse_image(value: &str) -> Result<ImageDigest, String> {
+    ImageDigest::try_from(value.to_owned()).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {
@@ -45,6 +59,27 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut runner_cfg =
+        RunnerConfig::new(args.allowed_images.into_iter().collect::<BTreeSet<_>>());
+    runner_cfg.docker = args.docker;
+    let gateway = match Runner::new(runner_cfg) {
+        Ok(runner) => {
+            // Conteneurs laissés par un arrêt brutal précédent.
+            match runner.sweep() {
+                Ok(0) => {}
+                Ok(n) => eprintln!("qmp-gateway: {n} conteneur(s) residuel(s) supprime(s)"),
+                Err(e) => {
+                    eprintln!("qmp-gateway: nettoyage impossible : {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            Gateway::new(ops).with_runner(runner, StepRegistry::v1())
+        }
+        Err(e) => {
+            eprintln!("qmp-gateway: {e} : operations Git seules");
+            Gateway::new(ops)
+        }
+    };
     let listener = match server::bind(&args.socket) {
         Ok(l) => l,
         Err(e) => {
@@ -52,7 +87,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match server::serve(&listener, &ops) {
+    match server::serve(&listener, &gateway) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("qmp-gateway: arret : {e}");

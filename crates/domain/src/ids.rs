@@ -140,6 +140,13 @@ impl TryFrom<String> for ImageDigest {
     }
 }
 
+impl ImageDigest {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl From<ImageDigest> for String {
     fn from(value: ImageDigest) -> Self {
         value.0
