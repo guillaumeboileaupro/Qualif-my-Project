@@ -412,12 +412,20 @@ impl Runner {
     }
 
     /// Exécute une étape jusqu'à sa fin et nettoie son conteneur. Une étape de préparation
-    /// réussie remplace l'archive des dépendances ; échouée, elle n'en laisse aucune.
+    /// invalide d'abord l'archive existante : réussie, elle la remplace ; refusée ou échouée,
+    /// elle n'en laisse aucune (jamais d'environnement d'une préparation antérieure).
     ///
     /// # Errors
     /// Image non autorisée ou absente, source non montable, moteur injoignable.
     pub fn run(&self, job: &Job<'_>) -> Result<RunReport, RunnerError> {
         let step = job.step;
+        if let (Deps::Produce, Some(dest)) = (step.deps, job.deps_archive) {
+            match fs::remove_file(dest) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
         self.check_image(job.image)?;
         if !args::mountable(job.source) || !job.source.is_dir() {
             return Err(RunnerError::Internal("source non montable".to_owned()));

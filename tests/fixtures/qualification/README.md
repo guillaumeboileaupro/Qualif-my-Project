@@ -27,6 +27,15 @@ Résultats attendus malgré ces tentatives :
 - Bandit rapporte `B602` dans `hostile/__init__.py` ;
 - pip-audit audite `urllib3` 1.26.4.
 
+## `python-broken-deps`
+
+Le `requirements.txt` est malformé, donc l'installation des dépendances échoue. Les outils restent
+installés. Résultats attendus :
+
+- pytest et pip-audit : `not_run` (`dependencies_not_installed`), sans rapport vide présenté comme
+  complet ;
+- Bandit, qui ne lit que les sources : exécuté.
+
 ## `python-clean`
 
 Projet témoin sans anomalie : tous les tests passent, sans constat Bandit ni dépendance à auditer.

@@ -400,6 +400,9 @@ fn prepared_dependencies_are_archived_then_restored_in_the_component() {
     assert_eq!(leftovers(campaign), "");
 }
 
+/// Une préparation refusée, en échec ou trop volumineuse ne laisse aucune archive, même si une
+/// préparation antérieure avait réussi : les étapes suivantes ne retrouvent jamais un ancien
+/// environnement.
 #[test]
 fn failed_or_oversized_preparation_leaves_no_archive() {
     let Some(runner) = runner() else { return };
@@ -407,26 +410,54 @@ fn failed_or_oversized_preparation_leaves_no_archive() {
     let campaign = CampaignId(Uuid::new_v4());
     let (image, root) = (image(), root());
     let archive = tmp.path().join("deps.tar");
-    // 40 Mo sur la sortie pour un espace de travail de 16 Mio (marge de 16 Mio) : refusé.
-    for script in [
-        "tar -C /work/deps -cf - . ; exit 3",
-        "head -c 40000000 /dev/zero",
-    ] {
+    let prepare_with = |script: &str, image: &ImageDigest| {
         let mut prepare = shell(script);
         prepare.deps = Deps::Produce;
         let mut l = limits(60);
         l.scratch_mib = 16;
-        let mut with_archive = job(campaign, &image, &tree, &root, &prepare, l);
+        let mut with_archive = job(campaign, image, &tree, &root, &prepare, l);
         with_archive.deps_archive = Some(&archive);
-        let r = runner.run(&with_archive).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(r.prepared_bytes, None, "{script}: {r:?}");
-        assert!(!archive.exists(), "{script}");
-        let names: Vec<_> = fs::read_dir(tmp.path())
+        runner.run(&with_archive)
+    };
+    let succeed = || {
+        let r = prepare_with(
+            "echo v1 > /work/deps/v && tar -C /work/deps -cf - .",
+            &image,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(r.prepared_bytes.is_some() && archive.exists(), "{r:?}");
+    };
+    let residue = || {
+        fs::read_dir(tmp.path())
             .unwrap_or_else(|e| panic!("{e}"))
             .filter_map(Result::ok)
             .map(|e| e.file_name())
-            .collect();
-        assert_eq!(names.len(), 1, "fichier partiel residuel : {names:?}");
+            .collect::<Vec<_>>()
+    };
+    // Échec, puis 40 Mo sur la sortie pour un espace de travail de 16 Mio (marge de 16 Mio).
+    for script in [
+        "tar -C /work/deps -cf - . ; exit 3",
+        "head -c 40000000 /dev/zero",
+    ] {
+        succeed();
+        let r = prepare_with(script, &image).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.prepared_bytes, None, "{script}: {r:?}");
+        assert!(!archive.exists(), "{script} : archive precedente conservee");
+        assert_eq!(
+            residue().len(),
+            1,
+            "fichier partiel residuel : {:?}",
+            residue()
+        );
     }
+    // Préparation refusée avant tout conteneur (image non autorisée).
+    succeed();
+    let other = ImageDigest::try_from(format!("busybox@sha256:{}", "0".repeat(64)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        prepare_with("true", &other),
+        Err(RunnerError::ImageNotAllowed)
+    ));
+    assert!(!archive.exists(), "refus : archive precedente conservee");
     assert_eq!(leftovers(campaign), "");
 }

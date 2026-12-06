@@ -10,7 +10,8 @@
 //!   lue dans les métadonnées installées par l'interpréteur de l'image (`python -I`).
 //! - `python-test` (hors réseau) : `coverage run -m pytest` sur le composant.
 //! - `python-bandit` (hors réseau) : analyse statique (B101, `assert`, ignoré : bruit des tests).
-//! - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit des dépendances installées.
+//! - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit des dépendances installées ;
+//!   non exécuté si l'installation du projet a échoué (inventaire incomplet).
 //!
 //! Chaque étape écrit une seule ligne JSON de résumé sur sa sortie standard (descripteur réservé,
 //! fermé pour les outils et le code du dépôt) ; tout le reste part sur la sortie d'erreur.
@@ -116,7 +117,7 @@ else
   echo '{"dependencies":[]}' > /tmp/qmp-audit.json
   rc=0
 fi
-python -I -c "$1" audit "$rc" /tmp/qmp-audit.json >&3
+python -I -c "$1" audit "$rc" /tmp/qmp-audit.json "$D/qmp/project-status" >&3
 "#;
 
 fn step(script: &str, params: &[&str], network: bool, deps: Deps) -> Step {
@@ -266,6 +267,7 @@ struct RawIssue {
 #[serde(deny_unknown_fields)]
 struct AuditSummary {
     exit_code: i32,
+    project_deps: String,
     dependencies: u32,
     skipped: u32,
     vulnerabilities: Vec<RawVulnerability>,
@@ -426,6 +428,10 @@ fn audit(line: &str) -> Result<Observation, NotRunReason> {
     // 0 : aucune vulnérabilité ; 1 : vulnérabilités. Autres : base d'avis injoignable, etc.
     if s.tool != "pip_audit" || !matches!(s.exit_code, 0 | 1) {
         return Err(NotRunReason::ToolError);
+    }
+    // Installation incomplète : l'inventaire l'est aussi, un audit vide ne prouverait rien.
+    if s.project_deps != "ok" && s.project_deps != "none" {
+        return Err(NotRunReason::DependenciesNotInstalled);
     }
     let findings: Vec<Finding> = s
         .vulnerabilities

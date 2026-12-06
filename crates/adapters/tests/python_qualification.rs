@@ -280,3 +280,61 @@ fn a_hostile_repository_cannot_tamper_with_the_tools() {
     assert_eq!(audit.dependencies, Some(1), "{audit:?}");
     assert!(!audit.findings.is_empty(), "{audit:?}");
 }
+
+/// Installation des dépendances du projet en échec : ni les tests ni l'audit (inventaire
+/// incomplet) ne sont présentés comme exécutés ; l'analyse statique, qui n'en dépend pas, l'est.
+#[test]
+fn failed_project_installation_makes_tests_and_audit_not_run() {
+    let Some(runner) = runner() else { return };
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let tree = seal("python-broken-deps", tmp.path());
+    let archive = tmp.path().join("deps.tar");
+    let (image, root, campaign) = (
+        image(),
+        ComponentRoot::repository(),
+        CampaignId(Uuid::new_v4()),
+    );
+    let steps = python::steps();
+    let run = |id: &str| {
+        let step = steps
+            .iter()
+            .find(|(i, _)| i.as_str() == id)
+            .map_or_else(|| panic!("{id}"), |(_, s)| s);
+        runner
+            .run(&Job {
+                campaign,
+                image: &image,
+                source: &tree,
+                component: &root,
+                step,
+                limits: LIMITS,
+                deps_archive: Some(&archive),
+            })
+            .unwrap_or_else(|e| panic!("{id}: {e}"))
+    };
+    let prepare = run(python::PREPARE);
+    assert!(python::prepared(&prepare), "{prepare:?}");
+    for (tool, expected) in [
+        (
+            Tool::Pytest,
+            ToolOutcome::NotRun {
+                reason: NotRunReason::DependenciesNotInstalled,
+            },
+        ),
+        (
+            Tool::PipAudit,
+            ToolOutcome::NotRun {
+                reason: NotRunReason::DependenciesNotInstalled,
+            },
+        ),
+        (Tool::Bandit, ToolOutcome::Completed),
+    ] {
+        let id = python::step_for(tool).unwrap_or_else(|| panic!("{tool:?}"));
+        let report = run(id);
+        assert_eq!(
+            python::normalize(tool, &report).outcome,
+            expected,
+            "{tool:?} : {report:?}"
+        );
+    }
+}

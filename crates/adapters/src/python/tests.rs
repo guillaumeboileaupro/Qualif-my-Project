@@ -32,7 +32,7 @@ const PYTEST_FAILED: &str = r#"{"coverage": {"covered_lines": 9, "statements": 1
 const BANDIT_SUMMARY: &str = r#"{"errors": 1, "exit_code": 1, "issues": [{"confidence": "high", "line": 15, "message": "shell=True", "path": "calc/ops.py", "rule": "B602", "severity": "high"}], "issues_total": 250, "tool": "bandit"}
 "#;
 
-const AUDIT_SUMMARY: &str = r#"{"dependencies": 3, "exit_code": 1, "skipped": 0, "tool": "pip_audit", "vulnerabilities": [{"aliases": ["CVE-2021-33503"], "fix_versions": ["1.26.5"], "id": "PYSEC-2021-108", "package": "urllib3", "version": "1.26.4"}], "vulnerabilities_total": 1}
+const AUDIT_SUMMARY: &str = r#"{"dependencies": 3, "exit_code": 1, "project_deps": "ok", "skipped": 0, "tool": "pip_audit", "vulnerabilities": [{"aliases": ["CVE-2021-33503"], "fix_versions": ["1.26.5"], "id": "PYSEC-2021-108", "package": "urllib3", "version": "1.26.4"}], "vulnerabilities_total": 1}
 "#;
 
 fn not_run(reason: NotRunReason) -> ToolOutcome {
@@ -260,6 +260,19 @@ fn tool_failures_and_missing_preparation_are_not_run() {
             Tool::PipAudit,
             AUDIT_SUMMARY.replace("\"exit_code\": 1", "\"exit_code\": 2"),
             NotRunReason::ToolError,
+        ),
+        // Installation du projet échouée : inventaire incomplet, même vide et sans erreur.
+        (
+            Tool::PipAudit,
+            AUDIT_SUMMARY
+                .replace("\"project_deps\": \"ok\"", "\"project_deps\": \"failed\"")
+                .replace("\"dependencies\": 3", "\"dependencies\": 0"),
+            NotRunReason::DependenciesNotInstalled,
+        ),
+        (
+            Tool::PipAudit,
+            AUDIT_SUMMARY.replace("\"project_deps\": \"ok\"", "\"project_deps\": \"unknown\""),
+            NotRunReason::DependenciesNotInstalled,
         ),
     ];
     for (tool, stdout, reason) in cases {

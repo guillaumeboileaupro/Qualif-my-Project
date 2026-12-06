@@ -46,13 +46,17 @@ def freeze(site):
         print(line)
 
 
-def test(rc, junit, cov, status_file):
-    out = {"tool": "pytest", "exit_code": rc, "tests": None, "failures": [], "coverage": None}
+def project_status(status_file):
     try:
         with open(status_file, encoding="utf-8") as f:
-            out["project_deps"] = f.read().strip()[:16]
+            return f.read().strip()[:16]
     except OSError:
-        out["project_deps"] = "unknown"
+        return "unknown"
+
+
+def test(rc, junit, cov, status_file):
+    out = {"tool": "pytest", "exit_code": rc, "tests": None, "failures": [], "coverage": None}
+    out["project_deps"] = project_status(status_file)
     try:
         if os.path.getsize(junit) <= MAX_FILE:
             root = ET.parse(junit).getroot()
@@ -114,7 +118,7 @@ def bandit(rc, report):
     )
 
 
-def audit(rc, report):
+def audit(rc, report, status_file):
     data = load_json(report)
     if not isinstance(data, dict):
         emit({"tool": "pip_audit", "exit_code": rc, "error": "no_report"})
@@ -139,6 +143,7 @@ def audit(rc, report):
         {
             "tool": "pip_audit",
             "exit_code": rc,
+            "project_deps": project_status(status_file),
             "dependencies": len(deps),
             "skipped": skipped,
             "vulnerabilities": vulns[:MAX_ITEMS],
@@ -156,7 +161,7 @@ def main(argv):
     elif mode == "bandit":
         bandit(int(argv[2]), argv[3])
     elif mode == "audit":
-        audit(int(argv[2]), argv[3])
+        audit(int(argv[2]), argv[3], argv[4])
     else:
         sys.exit(2)
 

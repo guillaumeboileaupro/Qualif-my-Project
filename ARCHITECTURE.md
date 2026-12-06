@@ -122,7 +122,7 @@ Implémenté en T07 :
     - Une étape de préparation (réseau) installe les dépendances dans `/work/deps`, dans le tmpfs borné.
     - Elle écrit l'archive tar de ce dossier sur sa sortie standard.
     - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant)>.tar` (dossiers 0700). La taille est bornée par l'espace de travail plus 16 Mio.
-    - L'archive n'est conservée que si l'étape réussit ; sinon elle est supprimée.
+    - Toute nouvelle préparation supprime d'abord l'archive existante. L'archive n'est conservée que si l'étape réussit. Une préparation refusée, en échec ou trop volumineuse ne laisse donc aucune archive : jamais l'environnement d'une préparation antérieure.
   - Consommation : les étapes suivantes reçoivent l'archive en lecture seule (`/deps.tar`) et le script d'amorce constant la restaure dans leur tmpfs. Une archive n'est jamais extraite sur l'hôte.
   - `runner_release` supprime les archives d'une campagne.
 - **Adaptateur Python (`crates/adapters/src/python.rs`)** :
@@ -136,7 +136,7 @@ Implémenté en T07 :
     - pytest et coverage sont ajoutés en fin de `sys.path` du projet : les versions du projet restent prioritaires.
   - `python-test` (hors réseau) : `coverage run --source=. -m pytest`, rapport JUnit et totaux de couverture.
   - `python-bandit` (hors réseau) : `B101` (`assert`) est ignoré, les dossiers exclus de la détection aussi.
-  - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit sans résolution (`--no-deps --disable-pip`).
+  - `python-audit` (réseau vers la base d'avis `PyPI`) : pip-audit sans résolution (`--no-deps --disable-pip`). Si l'installation du projet a échoué, l'inventaire est incomplet : l'audit est `not_run` (`dependencies_not_installed`), comme les tests.
 - **Normalisation** :
   - Chaque étape d'outil écrit une ligne JSON de résumé sur un descripteur fermé pour les outils et le code du dépôt.
   - Ce résumé est produit par un script de la bibliothèque standard (`summarize.py`), exécuté par l'interpréteur de l'image.
@@ -145,6 +145,7 @@ Implémenté en T07 :
   - Toute issue anormale (délai, mémoire, arrêt, sortie tronquée ou inattendue, préparation absente, dépendances du projet non installées, aucun test) donne `not_run`, jamais un constat. Le moteur (T10) en déduira les statuts des contrôles.
 - **Fixtures de qualification** (`tests/fixtures/qualification`) :
   - un projet aux anomalies connues : test en échec, `B602`, `urllib3` vulnérable ;
+  - un projet dont l'installation échoue (tests et audit `not_run`) ;
   - un projet témoin sans constat.
   - Le test les qualifie sur Docker réel, en CI comprise.
 
