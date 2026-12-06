@@ -41,6 +41,12 @@
       "minLength": 40,
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
     },
+    "ComponentRoot": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(\\.|(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*)$"
+    },
     "GatewayOperation": {
       "description": "Opérations autorisées.",
       "oneOf": [
@@ -89,7 +95,7 @@
           ]
         },
         {
-          "description": "Exécute une étape du registre figé de la passerelle dans un conteneur durci, jusqu'à sa\nfin. L'instantané du SHA est monté en lecture seule et copié dans un espace jetable. Le\ndurcissement et le réseau (coupé, sauf étape de préparation du registre) ne sont pas\nparamétrables ; les limites sont plafonnées par la passerelle.",
+          "description": "Exécute une étape du registre figé de la passerelle dans un conteneur durci, jusqu'à sa\nfin. L'instantané du SHA est monté en lecture seule et copié dans un espace jetable. Le\ndurcissement et le réseau (coupé, sauf étape de préparation du registre) ne sont pas\nparamétrables ; les limites sont plafonnées par la passerelle. L'étape s'exécute dans le\ndossier du composant. Une étape de préparation archive les dépendances qu'elle a\ninstallées ; les étapes suivantes du même composant et du même SHA les retrouvent.",
           "type": "object",
           "properties": {
             "campaign_id": {
@@ -98,6 +104,9 @@
             },
             "commit_sha": {
               "$ref": "#/$defs/CommitSha"
+            },
+            "component": {
+              "$ref": "#/$defs/ComponentRoot"
             },
             "image": {
               "$ref": "#/$defs/ImageDigest"
@@ -122,6 +131,7 @@
             "campaign_id",
             "source",
             "commit_sha",
+            "component",
             "image",
             "step",
             "limits"
@@ -138,6 +148,25 @@
             "op": {
               "type": "string",
               "const": "runner_kill"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "campaign_id"
+          ]
+        },
+        {
+          "description": "Supprime les dépendances préparées de la campagne (fin, annulation ou purge).",
+          "type": "object",
+          "properties": {
+            "campaign_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "op": {
+              "type": "string",
+              "const": "runner_release"
             }
           },
           "additionalProperties": false,

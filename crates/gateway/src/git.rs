@@ -117,14 +117,14 @@ struct Repo {
     local: bool,
 }
 
-fn create_private_dir(path: &Path) -> Result<(), GitError> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<(), GitError> {
     fs::create_dir_all(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
 /// Rend un arbre à nouveau modifiable puis le supprime (instantané interrompu).
-fn remove_tree(path: &Path) -> Result<(), GitError> {
+pub(crate) fn remove_tree(path: &Path) -> Result<(), GitError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -188,6 +188,12 @@ impl GitOps {
             .map(fs::canonicalize)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { cfg, roots })
+    }
+
+    /// Dossier de données de la passerelle.
+    #[must_use]
+    pub fn data_dir(&self) -> &Path {
+        &self.cfg.data_dir
     }
 
     /// Dossier d'instantané d'un SHA (contenu sous `tree/`, manifeste `manifest.json`).

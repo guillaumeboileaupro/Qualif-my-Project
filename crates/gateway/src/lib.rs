@@ -4,6 +4,9 @@
 //! - Opérations Git typées ([`git`], T04), sérialisées : elles partagent miroirs et instantanés.
 //! - Conteneurs (T06) : étapes du registre figé, exécutées par [`qmp_runner`] sur l'instantané du
 //!   SHA ; plusieurs étapes et un arrêt de campagne peuvent avancer en parallèle.
+//! - Dépendances préparées (T07) : l'archive d'une étape de préparation est rangée sous
+//!   `<données>/deps/<campagne>/<sha>/<composant>.tar` (dossiers 0700), jamais extraite sur l'hôte ;
+//!   `runner_release` la supprime.
 //! - CLI IA (T11) : `unsupported`.
 //! - Transport : socket Unix, une requête JSON par connexion ([`server`], [`client`]).
 
@@ -12,13 +15,22 @@ pub mod git;
 mod process;
 pub mod server;
 
-use std::sync::{LazyLock, Mutex};
-
-use qmp_contracts::gateway::{
-    GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayRequest, GatewayResponse,
-    GatewayResult, MAX_GATEWAY_MESSAGE_BYTES,
+use std::{
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
-use qmp_runner::{Runner, RunnerError, StepRegistry};
+
+use qmp_contracts::{
+    api::CampaignId,
+    gateway::{
+        GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayRequest,
+        GatewayResponse, GatewayResult, MAX_GATEWAY_MESSAGE_BYTES,
+    },
+    plan::ComponentRoot,
+};
+use qmp_domain::CommitSha;
+use qmp_runner::{Deps, Job, Runner, RunnerError, StepRegistry};
+use sha2::{Digest, Sha256};
 
 use crate::git::{GitError, GitOps};
 
@@ -28,16 +40,20 @@ pub struct Gateway {
     git: Mutex<GitOps>,
     runner: Option<Runner>,
     steps: StepRegistry,
+    /// Archives des dépendances préparées.
+    deps_dir: PathBuf,
 }
 
 impl Gateway {
     /// Passerelle Git seule : les opérations de conteneur répondent `runner_unavailable`.
     #[must_use]
     pub fn new(git: GitOps) -> Self {
+        let deps_dir = git.data_dir().join("deps");
         Self {
             git: Mutex::new(git),
             runner: None,
             steps: StepRegistry::default(),
+            deps_dir,
         }
     }
 
@@ -57,12 +73,51 @@ impl Gateway {
         f(&ops).map_err(Failure::from)
     }
 
+    fn campaign_deps(&self, campaign: CampaignId) -> PathBuf {
+        self.deps_dir.join(campaign.0.to_string())
+    }
+
+    /// Archive des dépendances d'un composant pour un SHA ; dossiers créés privés au besoin.
+    fn deps_archive(
+        &self,
+        campaign: CampaignId,
+        sha: &CommitSha,
+        component: &ComponentRoot,
+    ) -> Result<PathBuf, Failure> {
+        let dir = self.campaign_deps(campaign).join(sha.as_str());
+        for d in [self.deps_dir.as_path(), &self.campaign_deps(campaign), &dir] {
+            git::create_private_dir(d).map_err(Failure::from)?;
+        }
+        let key = hex(&Sha256::digest(component.as_str().as_bytes()));
+        Ok(dir.join(format!("{key}.tar")))
+    }
+
     fn runner(&self) -> Result<&Runner, Failure> {
         self.runner.as_ref().ok_or(Failure {
             code: GatewayErrorCode::RunnerUnavailable,
             message: "moteur Docker non configure ou injoignable".to_owned(),
             detail: None,
         })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Le composant doit être un dossier de l'instantané (qui ne contient aucun lien).
+fn component_dir(tree: &Path, component: &ComponentRoot) -> Result<(), Failure> {
+    match std::fs::symlink_metadata(tree.join(component.as_str())) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        _ => Err(Failure {
+            code: GatewayErrorCode::InvalidRequest,
+            message: "composant absent de l'instantane".to_owned(),
+            detail: None,
+        }),
     }
 }
 
@@ -129,6 +184,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             campaign_id,
             source,
             commit_sha,
+            component,
             image,
             step,
             limits,
@@ -144,12 +200,33 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 ops.snapshot(source, commit_sha)?;
                 Ok(ops.snapshot_dir(commit_sha).join("tree"))
             })?;
-            let report = runner.run(*campaign_id, image, &tree, step, *limits)?;
+            component_dir(&tree, component)?;
+            let deps_archive = match step.deps {
+                Deps::None => None,
+                Deps::Produce | Deps::Consume => {
+                    Some(gateway.deps_archive(*campaign_id, commit_sha, component)?)
+                }
+            };
+            let report = runner.run(&Job {
+                campaign: *campaign_id,
+                image,
+                source: &tree,
+                component,
+                step,
+                limits: *limits,
+                deps_archive: deps_archive.as_deref(),
+            })?;
             Ok(GatewayResult::RunnerFinished { report })
         }
         GatewayOperation::RunnerKill { campaign_id } => {
             let removed = gateway.runner()?.kill_campaign(*campaign_id)?;
             Ok(GatewayResult::RunnerKilled { removed })
+        }
+        GatewayOperation::RunnerRelease { campaign_id } => {
+            let dir = gateway.campaign_deps(*campaign_id);
+            let removed = dir.exists();
+            git::remove_tree(&dir).map_err(Failure::from)?;
+            Ok(GatewayResult::RunnerReleased { removed })
         }
         GatewayOperation::RunnerPull { image } => {
             let env_names = gateway.runner()?.pull(image)?;

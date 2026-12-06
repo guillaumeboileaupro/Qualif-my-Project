@@ -1204,6 +1204,11 @@ version = "0.0.1"
 dependencies = [
  "qmp-contracts",
  "qmp-domain",
+ "qmp-runner",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -1282,6 +1287,7 @@ version = "0.0.1"
 dependencies = [
  "clap",
  "jsonschema",
+ "qmp-adapters",
  "qmp-contracts",
  "qmp-domain",
  "qmp-runner",

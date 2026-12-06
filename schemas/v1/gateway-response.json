@@ -205,6 +205,24 @@
         {
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "runner_released"
+            },
+            "removed": {
+              "description": "Des dépendances préparées existaient et ont été supprimées.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "removed"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "env_names": {
               "description": "Noms des variables d'environnement définies par l'image (valeurs jamais transmises).",
               "type": "array",
@@ -371,6 +389,15 @@
         },
         "outcome": {
           "$ref": "#/$defs/RunOutcome"
+        },
+        "prepared_bytes": {
+          "description": "Étape de préparation : taille de l'archive des dépendances conservée (absente si\nl'étape a échoué ou dépassé la taille permise).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "stderr": {
           "type": "string"

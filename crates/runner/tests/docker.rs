@@ -18,9 +18,10 @@ use std::{
 use qmp_contracts::{
     api::CampaignId,
     gateway::{ResourceLimits, RunOutcome, RunReport},
+    plan::ComponentRoot,
 };
 use qmp_domain::ImageDigest;
-use qmp_runner::{Runner, RunnerConfig, RunnerError, Step};
+use qmp_runner::{Deps, Job, Runner, RunnerConfig, RunnerError, Step};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -80,6 +81,30 @@ fn shell(script: &str) -> Step {
     Step {
         argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
         network: false,
+        deps: Deps::None,
+    }
+}
+
+fn root() -> ComponentRoot {
+    ComponentRoot::repository()
+}
+
+fn job<'a>(
+    campaign: CampaignId,
+    image: &'a ImageDigest,
+    tree: &'a Path,
+    component: &'a ComponentRoot,
+    step: &'a Step,
+    limits: ResourceLimits,
+) -> Job<'a> {
+    Job {
+        campaign,
+        image,
+        source: tree,
+        component,
+        step,
+        limits,
+        deps_archive: None,
     }
 }
 
@@ -100,8 +125,9 @@ fn leftovers(campaign: CampaignId) -> String {
 /// Exécute un script et vérifie qu'aucun conteneur de la campagne ne subsiste.
 fn run(runner: &Runner, tree: &Path, step: &Step, limits: ResourceLimits) -> RunReport {
     let campaign = CampaignId(Uuid::new_v4());
+    let (image, root) = (image(), root());
     let report = runner
-        .run(campaign, &image(), tree, step, limits)
+        .run(&job(campaign, &image, tree, &root, step, limits))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(leftovers(campaign), "", "conteneur residuel");
     report
@@ -211,7 +237,9 @@ fn memory_overrun_is_reported_as_out_of_memory() {
     let r = run(
         &runner,
         &tree,
-        &shell("dd if=/dev/zero of=/dev/null bs=256M count=1"),
+        // Allocation progressive (pas un seul bloc que l'hôte pourrait refuser d'emblée) : seule
+        // la limite du conteneur l'arrête.
+        &shell("tail /dev/zero"),
         l,
     );
     assert_eq!(
@@ -264,7 +292,8 @@ fn kill_request_stops_a_running_step_and_removes_it() {
         let runner = runner.clone();
         let tree = tree.clone();
         thread::spawn(move || {
-            runner.run(campaign, &image(), &tree, &shell("sleep 120"), limits(300))
+            let (image, root, step) = (image(), root(), shell("sleep 120"));
+            runner.run(&job(campaign, &image, &tree, &root, &step, limits(300)))
         })
     };
     // Attendre le démarrage du conteneur.
@@ -312,14 +341,15 @@ fn unlisted_or_absent_images_are_refused() {
     let other = ImageDigest::try_from(format!("busybox@sha256:{}", "0".repeat(64)))
         .unwrap_or_else(|e| panic!("{e}"));
     let campaign = CampaignId(Uuid::new_v4());
+    let (root, step) = (root(), shell("true"));
     assert!(matches!(
-        runner.run(campaign, &other, &tree, &shell("true"), limits(5)),
+        runner.run(&job(campaign, &other, &tree, &root, &step, limits(5))),
         Err(RunnerError::ImageNotAllowed)
     ));
     let absent = Runner::new(RunnerConfig::new(BTreeSet::from([other.clone()])))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(
-        absent.run(campaign, &other, &tree, &shell("true"), limits(5)),
+        absent.run(&job(campaign, &other, &tree, &root, &step, limits(5))),
         Err(RunnerError::ImageUnavailable)
     ));
     assert_eq!(leftovers(campaign), "");
@@ -330,4 +360,73 @@ fn image_environment_is_inventoried_by_name_only() {
     let Some(runner) = runner() else { return };
     let names = runner.env_names(&image()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(names, vec!["PATH".to_owned()]);
+}
+
+/// Archive des dépendances préparées : produite par une étape, restaurée par les suivantes.
+#[test]
+fn prepared_dependencies_are_archived_then_restored_in_the_component() {
+    let Some(runner) = runner() else { return };
+    let (tmp, tree) = source();
+    let campaign = CampaignId(Uuid::new_v4());
+    let (image, sub) = (
+        image(),
+        ComponentRoot::try_from("sub".to_owned()).unwrap_or_else(|e| panic!("{e}")),
+    );
+    let archive = tmp.path().join("deps.tar");
+    let mut prepare = shell(
+        "pwd >&2; mkdir /work/deps/lib && echo prepare > /work/deps/lib/x && tar -C /work/deps -cf - .",
+    );
+    prepare.deps = Deps::Produce;
+    let mut with_archive = job(campaign, &image, &tree, &sub, &prepare, limits(30));
+    with_archive.deps_archive = Some(&archive);
+    let r = runner.run(&with_archive).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(r.stderr, "/work/repo/sub\n", "{r:?}");
+    assert_eq!(r.stdout, "", "l'archive ne passe pas par le rapport");
+    let size = fs::metadata(&archive).map(|m| m.len()).unwrap_or_default();
+    assert!(size > 0 && r.prepared_bytes == Some(size), "{r:?}");
+    let mut check = shell("cat /work/deps/lib/x data.txt; echo x > /work/deps/lib/x");
+    check.deps = Deps::Consume;
+    let mut with_archive = job(campaign, &image, &tree, &sub, &check, limits(30));
+    with_archive.deps_archive = Some(&archive);
+    let r = runner.run(&with_archive).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (r.stdout.as_str(), r.exit_code),
+        ("prepare\nx\n", Some(0)),
+        "{r:?}"
+    );
+    assert_eq!(r.prepared_bytes, None);
+    // Une étape qui consomme ne modifie pas l'archive de l'hôte.
+    assert_eq!(fs::metadata(&archive).map(|m| m.len()).ok(), Some(size));
+    assert_eq!(leftovers(campaign), "");
+}
+
+#[test]
+fn failed_or_oversized_preparation_leaves_no_archive() {
+    let Some(runner) = runner() else { return };
+    let (tmp, tree) = source();
+    let campaign = CampaignId(Uuid::new_v4());
+    let (image, root) = (image(), root());
+    let archive = tmp.path().join("deps.tar");
+    // 40 Mo sur la sortie pour un espace de travail de 16 Mio (marge de 16 Mio) : refusé.
+    for script in [
+        "tar -C /work/deps -cf - . ; exit 3",
+        "head -c 40000000 /dev/zero",
+    ] {
+        let mut prepare = shell(script);
+        prepare.deps = Deps::Produce;
+        let mut l = limits(60);
+        l.scratch_mib = 16;
+        let mut with_archive = job(campaign, &image, &tree, &root, &prepare, l);
+        with_archive.deps_archive = Some(&archive);
+        let r = runner.run(&with_archive).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.prepared_bytes, None, "{script}: {r:?}");
+        assert!(!archive.exists(), "{script}");
+        let names: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "fichier partiel residuel : {names:?}");
+    }
+    assert_eq!(leftovers(campaign), "");
 }

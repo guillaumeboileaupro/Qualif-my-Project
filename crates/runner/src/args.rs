@@ -23,10 +23,19 @@ pub const TMP_MIB: u32 = 64;
 
 /// Copie de travail de la source, créée par l'utilisateur du conteneur dans le tmpfs.
 pub const REPO_DIR: &str = "/work/repo";
+/// Dépendances préparées, dans le tmpfs : remplies par l'étape de préparation, puis restaurées
+/// depuis son archive pour les étapes suivantes.
+pub const DEPS_DIR: &str = "/work/deps";
+/// Archive des dépendances préparées, montée en lecture seule.
+pub const DEPS_ARCHIVE_MOUNT: &str = "/deps.tar";
+/// Variable portant le dossier du composant, relatif à la racine du dépôt (validé en amont).
+pub const COMPONENT_ENV: &str = "QMP_COMPONENT";
 
-/// Script d'amorce, constant : copie la source dans l'espace jetable puis exécute l'étape.
-/// La commande de l'étape est passée en paramètres positionnels (`"$@"`), jamais interpolée.
-pub const BOOTSTRAP: &str = "mkdir /work/repo && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && cd /work/repo && exec \"$@\"";
+/// Script d'amorce, constant : copie la source dans l'espace jetable, restaure les dépendances
+/// préparées dans ce même espace borné (jamais sur l'hôte), se place dans le composant puis
+/// exécute l'étape. La commande de l'étape est passée en paramètres positionnels (`"$@"`) et le
+/// composant par variable : rien n'est interpolé.
+pub const BOOTSTRAP: &str = "mkdir /work/repo /work/deps && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && { [ ! -f /deps.tar ] || tar -xf /deps.tar -C /work/deps; } && cd \"/work/repo/$QMP_COMPONENT\" && exec \"$@\"";
 
 /// Conteneur à lancer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +45,10 @@ pub struct ContainerSpec<'a> {
     pub image: &'a ImageDigest,
     /// Arbre de l'instantané sur l'hôte, monté en lecture seule.
     pub source: &'a Path,
+    /// Dossier du composant, relatif à la racine du dépôt, sans `..` (`ComponentRoot`).
+    pub component: &'a str,
+    /// Archive des dépendances préparées à restaurer, montée en lecture seule.
+    pub deps_archive: Option<&'a Path>,
     /// Commande de l'étape (registre figé).
     pub argv: &'a [String],
     /// Réseau ouvert : étape de préparation uniquement.
@@ -106,6 +119,10 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> Vec<OsString> {
         ],
     );
     push(&mut args, &["--env", &format!("HOME={WORKDIR}")]);
+    push(
+        &mut args,
+        &["--env", &format!("{COMPONENT_ENV}={}", spec.component)],
+    );
     push(&mut args, &["--workdir", WORKDIR]);
     push(&mut args, &["--hostname", "qmp"]);
     let mut mount = OsString::from("type=bind,source=");
@@ -113,6 +130,13 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> Vec<OsString> {
     mount.push(format!(",target={SOURCE_MOUNT},readonly"));
     args.push("--mount".into());
     args.push(mount);
+    if let Some(archive) = spec.deps_archive {
+        let mut mount = OsString::from("type=bind,source=");
+        mount.push(archive.as_os_str());
+        mount.push(format!(",target={DEPS_ARCHIVE_MOUNT},readonly"));
+        args.push("--mount".into());
+        args.push(mount);
+    }
     push(&mut args, &["--entrypoint", "/bin/sh"]);
     args.push(spec.image.as_str().into());
     push(&mut args, &["-c", BOOTSTRAP, "qmp"]);
@@ -132,6 +156,10 @@ mod tests {
         "busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8";
 
     fn args(network: bool) -> Vec<String> {
+        args_with(network, None)
+    }
+
+    fn args_with(network: bool, deps_archive: Option<&Path>) -> Vec<String> {
         let image = ImageDigest::try_from(IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"));
         let source = PathBuf::from("/data/snapshots/abc/tree");
         let argv = vec![
@@ -144,6 +172,8 @@ mod tests {
             campaign: CampaignId(Uuid::nil()),
             image: &image,
             source: &source,
+            component: "services/api",
+            deps_archive,
             argv: &argv,
             network,
             limits: ResourceLimits {
@@ -214,6 +244,19 @@ mod tests {
     fn only_preparation_steps_get_a_network() {
         assert!(has_pair(&args(true), "--network", "bridge"));
         assert!(!args(false).iter().any(|x| x == "bridge" || x == "host"));
+    }
+
+    #[test]
+    fn component_is_passed_as_data_and_deps_archive_is_read_only() {
+        let a = args(false);
+        assert!(has_pair(&a, "--env", "QMP_COMPONENT=services/api"));
+        assert_eq!(a.iter().filter(|x| *x == "--mount").count(), 1);
+        let a = args_with(false, Some(Path::new("/data/deps/c/x.tar")));
+        assert!(has_pair(
+            &a,
+            "--mount",
+            "type=bind,source=/data/deps/c/x.tar,target=/deps.tar,readonly"
+        ));
     }
 
     #[test]

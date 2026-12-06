@@ -17,6 +17,7 @@ use qmp_contracts::{
         GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayOutcome,
         GatewayRequest, GatewayResult, ResourceLimits, RunOutcome, StepId,
     },
+    plan::ComponentRoot,
 };
 use qmp_domain::{CommitSha, ImageDigest};
 use qmp_gateway::{
@@ -24,7 +25,7 @@ use qmp_gateway::{
     git::{GitConfig, GitOps},
     server,
 };
-use qmp_runner::{Runner, RunnerConfig, Step, StepRegistry};
+use qmp_runner::{Deps, Runner, RunnerConfig, Step, StepRegistry};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -103,13 +104,28 @@ fn env_limited(with_runner: bool, limit: usize) -> Env {
     if with_runner {
         let runner = Runner::new(RunnerConfig::new(BTreeSet::from([image()])))
             .unwrap_or_else(|e| panic!("{e}"));
-        let shell = |script: &str| Step {
+        let shell = |script: &str, deps: Deps| Step {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             network: false,
+            deps,
         };
         let steps = StepRegistry::default()
-            .with(&step("list"), shell("find . -type f | sort; cat README.md"))
-            .with(&step("slow"), shell("sleep 120"));
+            .with(
+                &step("list"),
+                shell("find . -type f | sort; cat README.md", Deps::None),
+            )
+            .with(&step("slow"), shell("sleep 120", Deps::None))
+            .with(
+                &step("prepare"),
+                shell(
+                    "pwd > /work/deps/where && tar -C /work/deps -cf - .",
+                    Deps::Produce,
+                ),
+            )
+            .with(
+                &step("use"),
+                shell("cat /work/deps/where 2>&1; pwd", Deps::Consume),
+            );
         gateway = gateway.with_runner(runner, steps);
     }
     let sock_dir = base.join("sock");
@@ -147,12 +163,27 @@ fn call(env: &Env, operation: GatewayOperation) -> GatewayOutcome {
 }
 
 fn run(env: &Env, campaign: CampaignId, id: &str, image: ImageDigest) -> GatewayOutcome {
+    run_in(env, campaign, id, image, ".")
+}
+
+fn component(path: &str) -> ComponentRoot {
+    ComponentRoot::try_from(path.to_owned()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn run_in(
+    env: &Env,
+    campaign: CampaignId,
+    id: &str,
+    image: ImageDigest,
+    root: &str,
+) -> GatewayOutcome {
     call(
         env,
         GatewayOperation::RunnerRun {
             campaign_id: campaign,
             source: env.source.clone(),
             commit_sha: env.sha.clone(),
+            component: component(root),
             image,
             step: step(id),
             limits: ResourceLimits {
@@ -219,6 +250,7 @@ fn unknown_steps_unlisted_images_and_unknown_shas_are_refused() {
             campaign_id: campaign,
             source: env.source.clone(),
             commit_sha: missing,
+            component: ComponentRoot::repository(),
             image: image(),
             step: step("list"),
             limits: ResourceLimits {
@@ -377,5 +409,60 @@ fn without_a_runner_container_operations_are_unavailable() {
     assert_eq!(
         error_code(&call(&env, GatewayOperation::RunnerPull { image: image() })),
         Some(GatewayErrorCode::RunnerUnavailable)
+    );
+}
+
+fn finished(outcome: GatewayOutcome) -> qmp_contracts::gateway::RunReport {
+    match outcome {
+        GatewayOutcome::Ok {
+            result: GatewayResult::RunnerFinished { report },
+        } => report,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// T07 : dépendances préparées par composant, retrouvées par les étapes suivantes, libérées.
+#[test]
+fn prepared_dependencies_follow_the_component_and_are_released() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    // Avant toute préparation : rien à restaurer.
+    let r = finished(run_in(&env, campaign, "use", image(), "src"));
+    assert!(r.stdout.ends_with("/work/repo/src\n"), "{r:?}");
+    assert!(r.stdout.contains("No such file"), "{r:?}");
+    let r = finished(run_in(&env, campaign, "prepare", image(), "src"));
+    assert!(r.prepared_bytes.is_some_and(|b| b > 0), "{r:?}");
+    let r = finished(run_in(&env, campaign, "use", image(), "src"));
+    assert_eq!(r.stdout, "/work/repo/src\n/work/repo/src\n");
+    // Autre composant, autre campagne : archive distincte, absente.
+    for (c, root) in [(campaign, "."), (CampaignId(Uuid::new_v4()), "src")] {
+        let r = finished(run_in(&env, c, "use", image(), root));
+        assert!(r.stdout.contains("No such file"), "{root}: {r:?}");
+    }
+    // Composant absent ou fichier : refusé avant tout conteneur.
+    for root in ["absent", "README.md"] {
+        assert_eq!(
+            error_code(&run_in(&env, campaign, "list", image(), root)),
+            Some(GatewayErrorCode::InvalidRequest),
+            "{root}"
+        );
+    }
+    let release = |c| call(&env, GatewayOperation::RunnerRelease { campaign_id: c });
+    assert_eq!(
+        release(campaign),
+        GatewayOutcome::Ok {
+            result: GatewayResult::RunnerReleased { removed: true }
+        }
+    );
+    let r = finished(run_in(&env, campaign, "use", image(), "src"));
+    assert!(r.stdout.contains("No such file"), "{r:?}");
+    assert_eq!(
+        release(CampaignId(Uuid::new_v4())),
+        GatewayOutcome::Ok {
+            result: GatewayResult::RunnerReleased { removed: false }
+        }
     );
 }

@@ -125,8 +125,20 @@ fn automatic_plan_is_explicit_for_a_mixed_repository() {
             Tool::CargoAudit
         ]
     );
-    assert!(p.tools.iter().all(|t| t.version.is_none()));
-    assert!(p.images.iter().all(|i| i.digest.is_none()));
+    // Outils et image figés pour Python (T07) ; Node et Rust attendent T08 et T09.
+    for t in &p.tools {
+        let python = matches!(t.tool, Tool::Pytest | Tool::PipAudit | Tool::Bandit);
+        assert_eq!(t.version.is_some(), python, "{t:?}");
+    }
+    for i in &p.images {
+        let python = i.language == Language::Python;
+        assert_eq!(i.digest.is_some(), python, "{i:?}");
+    }
+    assert!(
+        p.tools
+            .iter()
+            .any(|t| t.version.as_deref() == Some("9.2.0"))
+    );
     assert_eq!(p.images.len(), 3);
     assert_eq!(p.downloads.len(), 5);
     assert!(p.network.preparation && !p.network.tests);

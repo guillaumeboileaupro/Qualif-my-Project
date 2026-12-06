@@ -10,6 +10,9 @@
 //! - Nettoyage : `docker rm -f` après chaque étape, quelle qu'en soit l'issue, puis vérification
 //!   qu'aucun conteneur de l'étape ne subsiste.
 //! - Sorties : bornées puis expurgées ([`redact`]).
+//! - Dépendances préparées (T07) : l'étape de préparation écrit sur sa sortie standard une archive
+//!   de `/work/deps`, conservée sur l'hôte dans une taille bornée et jamais extraite sur l'hôte ;
+//!   les étapes suivantes la reçoivent en lecture seule et la restaurent dans leur tmpfs.
 
 pub mod args;
 pub mod redact;
@@ -17,7 +20,8 @@ pub mod redact;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    io::Read,
+    fs::{self, File},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::Mutex,
@@ -28,6 +32,7 @@ use std::{
 use qmp_contracts::{
     api::CampaignId,
     gateway::{ResourceLimits, RunOutcome, RunReport, StepId},
+    plan::ComponentRoot,
 };
 use qmp_domain::ImageDigest;
 
@@ -46,6 +51,33 @@ pub struct Step {
     pub argv: Vec<String>,
     /// Étape de préparation (téléchargements approuvés) : réseau ouvert.
     pub network: bool,
+    pub deps: Deps,
+}
+
+/// Rôle d'une étape vis-à-vis des dépendances préparées.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deps {
+    /// Aucune dépendance préparée.
+    None,
+    /// Prépare : la sortie standard est l'archive tar de `/work/deps`, conservée si l'étape
+    /// réussit et ne dépasse pas la taille de l'espace de travail.
+    Produce,
+    /// Utilise l'archive préparée, si elle existe, restaurée dans `/work/deps`.
+    Consume,
+}
+
+/// Exécution demandée.
+#[derive(Debug, Clone, Copy)]
+pub struct Job<'a> {
+    pub campaign: CampaignId,
+    pub image: &'a ImageDigest,
+    /// Arbre de l'instantané sur l'hôte.
+    pub source: &'a Path,
+    pub component: &'a ComponentRoot,
+    pub step: &'a Step,
+    pub limits: ResourceLimits,
+    /// Archive des dépendances : destination ([`Deps::Produce`]) ou origine ([`Deps::Consume`]).
+    pub deps_archive: Option<&'a Path>,
 }
 
 /// Registre figé des étapes. Construit par le code (adaptateurs T07-T09), jamais par une requête.
@@ -135,6 +167,17 @@ pub struct Runner {
     killed: Mutex<BTreeSet<String>>,
 }
 
+/// Issue brute d'un conteneur.
+struct Executed {
+    outcome: RunOutcome,
+    exit_code: Option<i32>,
+    stdout: (String, bool),
+    stderr: (String, bool),
+    /// Préparation : octets d'archive écrits, et échec (taille dépassée, écriture).
+    archive_bytes: u64,
+    archive_failed: bool,
+}
+
 /// Plafonne chaque limite demandée.
 #[must_use]
 pub fn clamp(requested: ResourceLimits, caps: ResourceLimits) -> ResourceLimits {
@@ -169,6 +212,41 @@ fn capture(
         (kept, overflow)
     })
 }
+
+/// Écrit un flux dans un fichier jusqu'à `max` octets ; au-delà, vide le reste sans l'écrire.
+fn capture_to_file(
+    mut stream: impl Read + Send + 'static,
+    mut file: File,
+    max: u64,
+) -> thread::JoinHandle<(u64, bool)> {
+    thread::spawn(move || {
+        let mut written = 0_u64;
+        let mut buf = vec![0_u8; 65536];
+        let mut failed = false;
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let len = n as u64;
+                    if failed || written + len > max {
+                        failed = true;
+                        continue;
+                    }
+                    if file.write_all(&buf[..n]).is_err() {
+                        failed = true;
+                        continue;
+                    }
+                    written += len;
+                }
+            }
+        }
+        failed |= file.sync_all().is_err();
+        (written, failed)
+    })
+}
+
+/// Marge de l'archive au-delà de l'espace de travail (en-têtes tar).
+const ARCHIVE_MARGIN: u64 = 16 << 20;
 
 /// Attend la fin d'un processus jusqu'à `deadline` ; au-delà, le tue, l'attend et renvoie `None`.
 fn wait_until(
@@ -333,70 +411,107 @@ impl Runner {
         Ok(names)
     }
 
-    /// Exécute une étape jusqu'à sa fin et nettoie son conteneur.
+    /// Exécute une étape jusqu'à sa fin et nettoie son conteneur. Une étape de préparation
+    /// réussie remplace l'archive des dépendances ; échouée, elle n'en laisse aucune.
     ///
     /// # Errors
     /// Image non autorisée ou absente, source non montable, moteur injoignable.
-    pub fn run(
-        &self,
-        campaign: CampaignId,
-        image: &ImageDigest,
-        source: &Path,
-        step: &Step,
-        requested: ResourceLimits,
-    ) -> Result<RunReport, RunnerError> {
-        self.check_image(image)?;
-        if !args::mountable(source) || !source.is_dir() {
+    pub fn run(&self, job: &Job<'_>) -> Result<RunReport, RunnerError> {
+        let step = job.step;
+        self.check_image(job.image)?;
+        if !args::mountable(job.source) || !job.source.is_dir() {
             return Err(RunnerError::Internal("source non montable".to_owned()));
         }
-        if !self.image_present(image)? {
+        if job.deps_archive.is_some_and(|a| !args::mountable(a)) {
+            return Err(RunnerError::Internal("archive non montable".to_owned()));
+        }
+        if !self.image_present(job.image)? {
             return Err(RunnerError::ImageUnavailable);
         }
-        let limits = clamp(requested, self.cfg.caps);
+        let limits = clamp(job.limits, self.cfg.caps);
         let name = format!(
             "qmp-{}-{}",
-            campaign.0.simple(),
+            job.campaign.0.simple(),
             uuid::Uuid::new_v4().simple()
         );
+        // Préparation : archive écrite à côté de sa destination puis renommée si l'étape réussit.
+        let produce = match (step.deps, job.deps_archive) {
+            (Deps::Produce, Some(dest)) => {
+                Some((dest, dest.with_extension(format!("part-{name}"))))
+            }
+            (Deps::Produce, None) => {
+                return Err(RunnerError::Internal(
+                    "archive de preparation absente".to_owned(),
+                ));
+            }
+            _ => None,
+        };
+        let mounted = match step.deps {
+            Deps::Consume => job.deps_archive.filter(|a| a.is_file()),
+            Deps::None | Deps::Produce => None,
+        };
         let spec = ContainerSpec {
             name: &name,
-            campaign,
-            image,
-            source,
+            campaign: job.campaign,
+            image: job.image,
+            source: job.source,
+            component: job.component.as_str(),
+            deps_archive: mounted,
             argv: &step.argv,
             network: step.network,
             limits,
         };
+        let sink = match &produce {
+            Some((_, part)) => Some((
+                File::create(part)?,
+                u64::from(limits.scratch_mib) * (1 << 20) + ARCHIVE_MARGIN,
+            )),
+            None => None,
+        };
         let started = Instant::now();
-        let result = self.execute(&spec);
+        let result = self.execute(&spec, sink);
         // Nettoyage quelle que soit l'issue, puis vérification.
         let cleaned = self.remove(&name);
         self.killed
             .lock()
             .map_err(|_| RunnerError::Internal("verrou".to_owned()))?
             .remove(&name);
-        let (outcome, exit_code, stdout, stderr) = result?;
-        cleaned?;
-        let (stdout, stdout_truncated) = stdout;
-        let (stderr, stderr_truncated) = stderr;
+        let finished = result.and_then(|r| cleaned.map(|()| r));
+        let prepared_bytes = match (&produce, &finished) {
+            (Some((dest, part)), Ok(r))
+                if r.outcome == RunOutcome::Exited
+                    && r.exit_code == Some(0)
+                    && !r.archive_failed =>
+            {
+                fs::rename(part, dest)?;
+                Some(r.archive_bytes)
+            }
+            (Some((_, part)), _) => {
+                let _ = fs::remove_file(part);
+                None
+            }
+            (None, _) => None,
+        };
+        let r = finished?;
         Ok(RunReport {
-            outcome,
-            exit_code,
-            stdout,
-            stderr,
-            stdout_truncated,
-            stderr_truncated,
+            outcome: r.outcome,
+            exit_code: r.exit_code,
+            stdout: r.stdout.0,
+            stderr: r.stderr.0,
+            stdout_truncated: r.stdout.1,
+            stderr_truncated: r.stderr.1,
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             limits,
             network: step.network,
+            prepared_bytes,
         })
     }
 
-    #[allow(clippy::type_complexity)]
     fn execute(
         &self,
         spec: &ContainerSpec<'_>,
-    ) -> Result<(RunOutcome, Option<i32>, (String, bool), (String, bool)), RunnerError> {
+        archive: Option<(File, u64)>,
+    ) -> Result<Executed, RunnerError> {
         let mut child: Child = self
             .docker(args::run_args(spec))
             .stdout(Stdio::piped())
@@ -404,7 +519,11 @@ impl Runner {
             .spawn()
             .map_err(|_| RunnerError::Unavailable)?;
         let keep = MAX_OUTPUT_BYTES + CAPTURE_MARGIN;
-        let out = capture(child.stdout.take().ok_or(RunnerError::Unavailable)?, keep);
+        let stdout = child.stdout.take().ok_or(RunnerError::Unavailable)?;
+        let out = match archive {
+            Some((file, max)) => Err(capture_to_file(stdout, file, max)),
+            None => Ok(capture(stdout, keep)),
+        };
         let err = capture(child.stderr.take().ok_or(RunnerError::Unavailable)?, keep);
         let deadline = Instant::now() + Duration::from_secs(u64::from(spec.limits.timeout_seconds));
         let mut timed_out = false;
@@ -427,7 +546,13 @@ impl Runner {
             }
             thread::sleep(POLL);
         }
-        let (raw_out, over_out) = out.join().unwrap_or_default();
+        let (stdout, (archive_bytes, archive_failed)) = match out {
+            Ok(text) => {
+                let (raw, over) = text.join().unwrap_or_default();
+                (finish_output(&raw, over), (0, false))
+            }
+            Err(file) => ((String::new(), false), file.join().unwrap_or((0, true))),
+        };
         let (raw_err, over_err) = err.join().unwrap_or_default();
         let killed = self
             .killed
@@ -466,12 +591,14 @@ impl Runner {
         let exit_code = (outcome == RunOutcome::Exited)
             .then_some(exit_code)
             .flatten();
-        Ok((
+        Ok(Executed {
             outcome,
             exit_code,
-            finish_output(&raw_out, over_out),
-            finish_output(&raw_err, over_err),
-        ))
+            stdout,
+            stderr: finish_output(&raw_err, over_err),
+            archive_bytes,
+            archive_failed,
+        })
     }
 
     /// Supprime un conteneur et vérifie qu'il n'existe plus. Une suppression concurrente (arrêt

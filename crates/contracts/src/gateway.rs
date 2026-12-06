@@ -7,7 +7,10 @@ use qmp_domain::{CommitSha, GitRef, ImageDigest, InvalidValue, RelativeDocPath};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::api::{CampaignId, ProjectSource};
+use crate::{
+    api::{CampaignId, ProjectSource},
+    plan::ComponentRoot,
+};
 
 /// Version du protocole acceptée par la passerelle.
 pub const GATEWAY_PROTOCOL_VERSION: u32 = 1;
@@ -150,17 +153,22 @@ pub enum GatewayOperation {
     /// Exécute une étape du registre figé de la passerelle dans un conteneur durci, jusqu'à sa
     /// fin. L'instantané du SHA est monté en lecture seule et copié dans un espace jetable. Le
     /// durcissement et le réseau (coupé, sauf étape de préparation du registre) ne sont pas
-    /// paramétrables ; les limites sont plafonnées par la passerelle.
+    /// paramétrables ; les limites sont plafonnées par la passerelle. L'étape s'exécute dans le
+    /// dossier du composant. Une étape de préparation archive les dépendances qu'elle a
+    /// installées ; les étapes suivantes du même composant et du même SHA les retrouvent.
     RunnerRun {
         campaign_id: CampaignId,
         source: ProjectSource,
         commit_sha: CommitSha,
+        component: ComponentRoot,
         image: ImageDigest,
         step: StepId,
         limits: ResourceLimits,
     },
     /// Arrête et supprime les conteneurs étiquetés pour la campagne.
     RunnerKill { campaign_id: CampaignId },
+    /// Supprime les dépendances préparées de la campagne (fin, annulation ou purge).
+    RunnerRelease { campaign_id: CampaignId },
     /// Télécharge une image autorisée, par digest, et inventorie ses variables d'environnement.
     RunnerPull { image: ImageDigest },
     /// Appelle une CLI IA par abonnement, environnement expurgé, sortie validée par schéma.
@@ -248,6 +256,10 @@ pub enum GatewayResult {
         /// Conteneurs de la campagne arrêtés et supprimés.
         removed: u32,
     },
+    RunnerReleased {
+        /// Des dépendances préparées existaient et ont été supprimées.
+        removed: bool,
+    },
     RunnerPulled {
         /// Noms des variables d'environnement définies par l'image (valeurs jamais transmises).
         env_names: Vec<String>,
@@ -284,6 +296,10 @@ pub struct RunReport {
     pub limits: ResourceLimits,
     /// Réseau ouvert : étape de préparation du registre.
     pub network: bool,
+    /// Étape de préparation : taille de l'archive des dépendances conservée (absente si
+    /// l'étape a échoué ou dépassé la taille permise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_bytes: Option<u64>,
 }
 
 /// Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni

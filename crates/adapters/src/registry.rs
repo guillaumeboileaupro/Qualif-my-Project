@@ -23,8 +23,11 @@ pub struct AdapterSpec {
     pub frameworks: &'static [(&'static str, Framework)],
     /// Outils par axe. Un axe absent n'a pas d'outil déterministe : contrôle non vérifié.
     pub tools: &'static [(Axis, Tool)],
-    /// Image de base (référence sans étiquette ; digest figé par le runner, T06).
+    /// Image de base (référence sans étiquette).
     pub image: &'static str,
+    /// Image épinglée `nom@sha256:...` utilisée par les étapes ; absente tant que l'adaptateur
+    /// n'a pas d'étapes (T08, T09) : ses outils ne peuvent alors pas s'exécuter.
+    pub image_digest: Option<&'static str>,
 }
 
 impl AdapterSpec {
@@ -56,6 +59,12 @@ pub const fn downloads_for(tool: Tool) -> &'static [DownloadSource] {
     }
 }
 
+/// Version figée d'un outil ; absente tant que son adaptateur ne l'a pas figée (T08, T09).
+#[must_use]
+pub const fn tool_version(tool: Tool) -> Option<&'static str> {
+    crate::python::version(tool)
+}
+
 /// Registre V1, dans un ordre fixe.
 pub static REGISTRY: [AdapterSpec; 3] = [
     AdapterSpec {
@@ -78,6 +87,7 @@ pub static REGISTRY: [AdapterSpec; 3] = [
             (Axis::Security, Tool::Bandit),
         ],
         image: "docker.io/library/python",
+        image_digest: Some(crate::python::IMAGE),
     },
     AdapterSpec {
         name: "node",
@@ -119,6 +129,7 @@ pub static REGISTRY: [AdapterSpec; 3] = [
             (Axis::Security, Tool::NpmAudit),
         ],
         image: "docker.io/library/node",
+        image_digest: None,
     },
     AdapterSpec {
         name: "rust",
@@ -133,6 +144,7 @@ pub static REGISTRY: [AdapterSpec; 3] = [
             (Axis::Security, Tool::CargoAudit),
         ],
         image: "docker.io/library/rust",
+        image_digest: None,
     },
 ];
 
