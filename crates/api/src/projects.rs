@@ -27,7 +27,7 @@ use qmp_contracts::{
 };
 use qmp_domain::{CommitSha, DocumentKind, Provenance};
 use qmp_gateway::client::{self, ClientError};
-use qmp_storage::{StorageError, VersionId};
+use qmp_storage::{NewDocument, StorageError, VersionId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -278,33 +278,46 @@ pub async fn submit_documents(
         .with_fields(fields));
     }
 
-    let mut receipts = Vec::with_capacity(request.documents.len());
-    for doc in &request.documents {
-        let provenance = Provenance::from(doc.provenance);
-        let status = state
-            .storage
-            .put_document(
-                version,
-                &doc.path,
-                doc.kind,
-                provenance,
-                doc.content.as_bytes(),
-            )
-            .await
-            .map_err(|e| match e {
-                StorageError::AlreadyExists(_) => Failure::new(
-                    StatusCode::CONFLICT,
-                    ErrorCode::Conflict,
-                    "document deja valide par l'utilisateur : modification refusee",
-                ),
-                other => storage_failure(&other),
-            })?;
-        receipts.push(DocumentReceipt {
+    // Un seul lot transactionnel : un conflit sur un document validé n'enregistre aucun document.
+    let provenances: Vec<Provenance> = request
+        .documents
+        .iter()
+        .map(|doc| Provenance::from(doc.provenance))
+        .collect();
+    let batch: Vec<NewDocument<'_>> = request
+        .documents
+        .iter()
+        .zip(&provenances)
+        .map(|(doc, provenance)| NewDocument {
+            path: &doc.path,
+            kind: doc.kind,
+            provenance: *provenance,
+            content: doc.content.as_bytes(),
+        })
+        .collect();
+    let statuses = state
+        .storage
+        .put_documents(version, &batch)
+        .await
+        .map_err(|e| match e {
+            StorageError::AlreadyExists(_) => Failure::new(
+                StatusCode::CONFLICT,
+                ErrorCode::Conflict,
+                "document deja valide par l'utilisateur : modification refusee",
+            ),
+            other => storage_failure(&other),
+        })?;
+    let receipts = request
+        .documents
+        .iter()
+        .zip(provenances)
+        .zip(statuses)
+        .map(|((doc, provenance), status)| DocumentReceipt {
             path: doc.path.clone(),
             status,
             provenance,
-        });
-    }
+        })
+        .collect();
 
     let summary = state
         .storage

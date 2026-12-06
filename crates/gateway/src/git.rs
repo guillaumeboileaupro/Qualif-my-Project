@@ -113,6 +113,8 @@ impl From<RunError> for GitError {
 /// Dépôt sur lequel lancer Git : `--git-dir` explicite, jamais de découverte vers les parents.
 struct Repo {
     git_dir: PathBuf,
+    /// Dépôt fourni par l'utilisateur : aucune opération réseau n'y est jamais permise.
+    local: bool,
 }
 
 fn create_private_dir(path: &Path) -> Result<(), GitError> {
@@ -194,19 +196,33 @@ impl GitOps {
         self.cfg.data_dir.join("snapshots").join(sha.as_str())
     }
 
+    /// Commande Git sur un dépôt :
+    /// - `--no-replace-objects` : les `refs/replace` d'un dépôt ne substituent jamais un autre
+    ///   contenu à celui du SHA demandé ;
+    /// - dépôt local : `protocol.allow=never` interdit tout transport, donc toute récupération
+    ///   implicite (clone partiel « promisor ») et toute commande de transport du dépôt
+    ///   (`core.sshCommand`...) ; `GIT_NO_LAZY_FETCH` renforce ce refus avec les Git récents.
     fn git(&self, repo: &Repo, args: &[&str]) -> std::process::Command {
         let mut all: Vec<std::ffi::OsString> = vec![
+            "--no-replace-objects".into(),
             "-c".into(),
             "core.fsmonitor=false".into(),
             "-c".into(),
             "core.hooksPath=/dev/null".into(),
             "-c".into(),
             "protocol.ext.allow=never".into(),
-            "--git-dir".into(),
-            repo.git_dir.clone().into_os_string(),
         ];
+        if repo.local {
+            all.extend(["-c".into(), "protocol.allow=never".into()]);
+        }
+        all.extend(["--git-dir".into(), repo.git_dir.clone().into_os_string()]);
         all.extend(args.iter().map(Into::into));
-        process::command(&self.cfg.git, all)
+        let mut cmd = process::command(&self.cfg.git, all);
+        cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
+        if repo.local {
+            cmd.env("GIT_NO_LAZY_FETCH", "1");
+        }
+        cmd
     }
 
     fn run_ok(&self, repo: &Repo, args: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
@@ -223,10 +239,16 @@ impl GitOps {
         }
         let dot_git = canonical.join(".git");
         match fs::symlink_metadata(&dot_git) {
-            Ok(meta) if meta.is_dir() => Ok(Repo { git_dir: dot_git }),
+            Ok(meta) if meta.is_dir() => Ok(Repo {
+                git_dir: dot_git,
+                local: true,
+            }),
             // Dépôt nu.
             Err(_) if canonical.join("HEAD").is_file() && canonical.join("objects").is_dir() => {
-                Ok(Repo { git_dir: canonical })
+                Ok(Repo {
+                    git_dir: canonical,
+                    local: true,
+                })
             }
             // `.git` fichier (`gitdir:` vers un autre emplacement), lien, ou pas de dépôt : refusé.
             _ => Err(GitError::RepoUnavailable),
@@ -242,6 +264,7 @@ impl GitOps {
         create_private_dir(&owner_dir)?;
         let repo = Repo {
             git_dir: owner_dir.join(format!("{name}.git")),
+            local: false,
         };
         if !repo.git_dir.join("HEAD").is_file() {
             let init = process::command(
@@ -338,16 +361,8 @@ impl GitOps {
         source: &ProjectSource,
         sha: &CommitSha,
     ) -> Result<SnapshotManifest, GitError> {
-        let final_dir = self.snapshot_dir(sha);
-        let manifest_path = final_dir.join("manifest.json");
-        if manifest_path.is_file() {
-            let manifest: SnapshotManifest = serde_json::from_slice(&fs::read(&manifest_path)?)
-                .map_err(|e| GitError::Internal(e.to_string()))?;
-            if manifest.commit_sha == *sha {
-                return Ok(manifest);
-            }
-            return Err(GitError::Internal("manifeste incoherent".to_owned()));
-        }
+        // Le dépôt demandé est validé et doit contenir le SHA avant toute réutilisation du
+        // cache : un instantané produit pour un autre dépôt ne sert jamais de preuve à celui-ci.
         let mut repo = self.repo(source, false)?;
         if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
             // SHA absent du miroir : une mise à jour peut l'apporter.
@@ -357,6 +372,16 @@ impl GitOps {
             if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
                 return Err(GitError::RefNotFound);
             }
+        }
+        let final_dir = self.snapshot_dir(sha);
+        let manifest_path = final_dir.join("manifest.json");
+        if manifest_path.is_file() {
+            let manifest: SnapshotManifest = serde_json::from_slice(&fs::read(&manifest_path)?)
+                .map_err(|e| GitError::Internal(e.to_string()))?;
+            if manifest.commit_sha == *sha {
+                return Ok(manifest);
+            }
+            return Err(GitError::Internal("manifeste incoherent".to_owned()));
         }
         let tmp = self
             .cfg

@@ -10,6 +10,15 @@ use uuid::Uuid;
 
 use crate::{Storage, StorageError, VersionId, artifact_ref, collect_unreferenced, now};
 
+/// Document à enregistrer (voir [`Storage::put_documents`]).
+#[derive(Debug, Clone, Copy)]
+pub struct NewDocument<'a> {
+    pub path: &'a RelativeDocPath,
+    pub kind: DocumentKind,
+    pub provenance: Provenance,
+    pub content: &'a [u8],
+}
+
 /// Projet tel que persisté.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectRecord {
@@ -189,9 +198,7 @@ impl Storage {
             .transpose()
     }
 
-    /// Enregistre un document pour une version. Rejouer la même soumission est sans effet
-    /// (`Unchanged`) ; un contenu ou une provenance différents remplacent le précédent, sauf un
-    /// document validé par l'utilisateur, que seul l'utilisateur peut modifier.
+    /// Enregistre un document pour une version : lot d'un seul document, voir [`Self::put_documents`].
     ///
     /// # Errors
     /// [`StorageError::AlreadyExists`] pour un document validé, erreurs d'E/S ou de base.
@@ -203,74 +210,112 @@ impl Storage {
         provenance: Provenance,
         content: &[u8],
     ) -> Result<ReceiptStatus, StorageError> {
-        let kind = enum_str(&kind)?;
-        let provenance_str = enum_str(&provenance)?;
+        let statuses = self
+            .put_documents(
+                version,
+                &[NewDocument {
+                    path,
+                    kind,
+                    provenance,
+                    content,
+                }],
+            )
+            .await?;
+        statuses
+            .into_iter()
+            .next()
+            .ok_or_else(|| StorageError::Corrupted("lot vide".to_owned()))
+    }
+
+    /// Enregistre un lot de documents pour une version, dans une seule transaction : le lot est
+    /// accepté en entier ou pas du tout. Rejouer la même soumission est sans effet (`Unchanged`) ;
+    /// un contenu ou une provenance différents remplacent le précédent, sauf un document validé
+    /// par l'utilisateur, que seul l'utilisateur peut modifier. En cas d'erreur, rien n'est
+    /// enregistré ; les objets déjà écrits sur disque sont des orphelins balayés à l'ouverture.
+    ///
+    /// # Errors
+    /// [`StorageError::AlreadyExists`] si un document du lot modifierait un document validé,
+    /// erreurs d'E/S ou de base.
+    pub async fn put_documents(
+        &self,
+        version: VersionId,
+        documents: &[NewDocument<'_>],
+    ) -> Result<Vec<ReceiptStatus>, StorageError> {
         let _guard = self.artifact_lock.lock().await;
         let mut tx = self.write_tx().await?;
-        let digest = self.write_artifact(&mut tx, content).await?;
-        let existing = sqlx::query(
-            "SELECT sha256, provenance, kind FROM documents WHERE version_id = ? AND path = ?",
-        )
-        .bind(version.0)
-        .bind(path.as_str())
-        .fetch_optional(&mut *tx)
-        .await?;
-        let at = now();
-        let (status, replaced) = match existing {
-            None => {
-                sqlx::query(
-                    "INSERT INTO documents
-                     (version_id, path, kind, provenance, sha256, received_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(version.0)
-                .bind(path.as_str())
-                .bind(&kind)
-                .bind(&provenance_str)
-                .bind(digest.as_str())
-                .bind(at)
-                .bind(at)
-                .execute(&mut *tx)
-                .await?;
-                (ReceiptStatus::Created, None)
-            }
-            Some(row) => {
-                let old_sha: String = row.try_get(0)?;
-                let old_provenance: String = row.try_get(1)?;
-                let old_kind: String = row.try_get(2)?;
-                if old_sha == digest.as_str()
-                    && old_provenance == provenance_str
-                    && old_kind == kind
-                {
-                    (ReceiptStatus::Unchanged, None)
-                } else if enum_parse::<Provenance>(old_provenance)? == Provenance::Validated {
-                    return Err(StorageError::AlreadyExists(format!(
-                        "document valide {}",
-                        path.as_str()
-                    )));
-                } else {
+        let mut statuses = Vec::with_capacity(documents.len());
+        let mut replaced = Vec::new();
+        for doc in documents {
+            let kind = enum_str(&doc.kind)?;
+            let provenance_str = enum_str(&doc.provenance)?;
+            let path = doc.path.as_str();
+            let digest = self.write_artifact(&mut tx, doc.content).await?;
+            let existing = sqlx::query(
+                "SELECT sha256, provenance, kind FROM documents WHERE version_id = ? AND path = ?",
+            )
+            .bind(version.0)
+            .bind(path)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let at = now();
+            let status = match existing {
+                None => {
                     sqlx::query(
-                        "UPDATE documents SET kind = ?, provenance = ?, sha256 = ?, updated_at = ?
-                         WHERE version_id = ? AND path = ?",
+                        "INSERT INTO documents
+                         (version_id, path, kind, provenance, sha256, received_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)",
                     )
+                    .bind(version.0)
+                    .bind(path)
                     .bind(&kind)
                     .bind(&provenance_str)
                     .bind(digest.as_str())
                     .bind(at)
-                    .bind(version.0)
-                    .bind(path.as_str())
+                    .bind(at)
                     .execute(&mut *tx)
                     .await?;
-                    (ReceiptStatus::Replaced, Some(old_sha))
+                    ReceiptStatus::Created
                 }
-            }
-        };
+                Some(row) => {
+                    let old_sha: String = row.try_get(0)?;
+                    let old_provenance: String = row.try_get(1)?;
+                    let old_kind: String = row.try_get(2)?;
+                    if old_sha == digest.as_str()
+                        && old_provenance == provenance_str
+                        && old_kind == kind
+                    {
+                        ReceiptStatus::Unchanged
+                    } else if enum_parse::<Provenance>(old_provenance)? == Provenance::Validated {
+                        // Abandon de la transaction : aucun document du lot n'est enregistré.
+                        return Err(StorageError::AlreadyExists(format!(
+                            "document valide {path}"
+                        )));
+                    } else {
+                        sqlx::query(
+                            "UPDATE documents SET kind = ?, provenance = ?, sha256 = ?, updated_at = ?
+                             WHERE version_id = ? AND path = ?",
+                        )
+                        .bind(&kind)
+                        .bind(&provenance_str)
+                        .bind(digest.as_str())
+                        .bind(at)
+                        .bind(version.0)
+                        .bind(path)
+                        .execute(&mut *tx)
+                        .await?;
+                        replaced.push(old_sha);
+                        ReceiptStatus::Replaced
+                    }
+                }
+            };
+            statuses.push(status);
+        }
         let removed = collect_unreferenced(&mut tx, replaced).await?;
         tx.commit().await?;
         for d in &removed {
             self.artifacts.remove(d)?;
         }
-        Ok(status)
+        Ok(statuses)
     }
 
     /// Natures et provenances des documents reçus pour une version.

@@ -866,6 +866,76 @@ async fn documents_are_idempotent_replaceable_and_validated_ones_are_frozen() {
 }
 
 #[tokio::test]
+async fn a_document_batch_is_all_or_nothing() {
+    use qmp_contracts::api::ReceiptStatus;
+    use qmp_domain::{DocumentKind, Provenance};
+    use qmp_storage::NewDocument;
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let main = qmp_domain::GitRef::try_from("main".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (project, _) = storage
+        .register_project(&github_source("owner/batch"), &main, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sha = CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let version = storage
+        .ensure_version(project, &sha)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let spec = doc_path("SPEC.md");
+    let readme = doc_path("README.md");
+    let doc = |path, provenance, content| NewDocument {
+        path,
+        kind: DocumentKind::Specification,
+        provenance,
+        content,
+    };
+    assert_eq!(
+        storage
+            .put_documents(version, &[doc(&spec, Provenance::Validated, b"valide")])
+            .await
+            .ok(),
+        Some(vec![ReceiptStatus::Created])
+    );
+    // Un document nouveau puis la modification d'un document validé : le lot entier est refusé.
+    let refused = storage
+        .put_documents(
+            version,
+            &[
+                doc(&readme, Provenance::Inferred, b"neuf"),
+                doc(&spec, Provenance::Inferred, b"autre"),
+            ],
+        )
+        .await;
+    assert!(matches!(refused, Err(StorageError::AlreadyExists(_))));
+    assert_eq!(
+        storage.document_summary(version).await.ok(),
+        Some(vec![(DocumentKind::Specification, Provenance::Validated)])
+    );
+    // Un lot valide est accepté en entier, statut par document.
+    assert_eq!(
+        storage
+            .put_documents(
+                version,
+                &[
+                    doc(&readme, Provenance::Inferred, b"neuf"),
+                    doc(&spec, Provenance::Validated, b"valide"),
+                ],
+            )
+            .await
+            .ok(),
+        Some(vec![ReceiptStatus::Created, ReceiptStatus::Unchanged])
+    );
+    storage.close().await;
+    let mut conn = raw_connection(dir.path()).await;
+    let documents: i64 = sqlx::query_scalar("SELECT count(*) FROM documents")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(documents, 2);
+}
+
+#[tokio::test]
 async fn purge_keeps_artifacts_still_referenced_by_documents_or_snapshots() {
     use qmp_domain::{DocumentKind, Provenance};
     let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));

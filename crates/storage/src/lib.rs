@@ -32,7 +32,7 @@ pub use artifacts::ArtifactStore;
 pub use campaigns::VersionId;
 pub use checkpoints::{Replay, StepDecision, StepStatus};
 pub use error::StorageError;
-pub use projects::ProjectRecord;
+pub use projects::{NewDocument, ProjectRecord};
 pub use purge::{PurgeOptions, PurgeReport};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");

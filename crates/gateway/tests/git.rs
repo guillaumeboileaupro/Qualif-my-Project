@@ -48,6 +48,26 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// Écrit un script exécutable par un processus externe : le processus de test ne garde jamais de
+/// descripteur en écriture, qu'un `fork` concurrent (tests parallèles) pourrait hériter, ce qui
+/// ferait échouer l'exécution du script (ETXTBSY).
+fn write_script(path: &Path, content: &str) {
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::io::Write::write_all(
+        &mut child.stdin.take().unwrap_or_else(|| panic!("stdin")),
+        content.as_bytes(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(child.wait().unwrap_or_else(|e| panic!("{e}")).success());
+}
+
 fn init_repo(dir: &Path) {
     fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
     git(dir, &["init", "-q", "-b", "main"]);
@@ -507,15 +527,13 @@ fn github_id_comes_from_gh_when_configured_and_is_optional() {
     fx.remote_repo(&[("a", "a")]);
     let fake = fx.remote.join("fake-gh");
     let args_log = fx.remote.join("gh-args");
-    fs::write(
+    write_script(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$@\" > {}\necho 1478985931\n",
             args_log.display()
         ),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+    );
     let mut cfg = fx.config();
     cfg.gh = Some(fake);
     let ops = GitOps::new(cfg).unwrap_or_else(|e| panic!("{e}"));
@@ -545,13 +563,10 @@ fn host_environment_secrets_are_not_passed_to_git() {
     commit(&repo, &[("a", "a")], "a");
     let env_dump = fx.remote.join("env");
     let fake_git = fx.remote.join("fake-git");
-    fs::write(
+    write_script(
         &fake_git,
-        format!("#!/bin/sh\nenv > {}\nexec git \"$@\"\n", env_dump.display()),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
+        &format!("#!/bin/sh\nenv > {}\nexec git \"$@\"\n", env_dump.display()),
+    );
     let mut cfg = fx.config();
     cfg.git = fake_git;
     let ops = GitOps::new(cfg).unwrap_or_else(|e| panic!("{e}"));
@@ -570,6 +585,8 @@ fn host_environment_secrets_are_not_passed_to_git() {
                 "SSH_AUTH_SOCK",
                 "LC_ALL",
                 "GIT_TERMINAL_PROMPT",
+                "GIT_NO_REPLACE_OBJECTS",
+                "GIT_NO_LAZY_FETCH",
                 "PWD",
                 "SHLVL",
                 "_"
@@ -682,4 +699,110 @@ fn socket_refuses_a_shared_directory() {
     fs::set_permissions(&shared, fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(server::bind(&shared.join("gw.sock")).is_err());
+}
+
+// --- Revue Codex PR #8 ---
+
+/// Clone partiel dont le « promisor » pointe vers un transport piégé : lire un blob manquant
+/// ne doit jamais lancer de récupération, donc jamais la commande du dépôt.
+#[test]
+fn promisor_repository_never_triggers_a_transport_command() {
+    let fx = Fixture::new();
+    let (_, head) = fx.remote_repo(&[("SPEC.md", "contenu\n")]);
+    let bare = fx.remote.join("owner/repo.git");
+    git(&bare, &["config", "uploadpack.allowfilter", "true"]);
+    let part = fx.root.join("partiel");
+    git(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            &format!("file://{}", bare.display()),
+            part.to_str().unwrap_or(""),
+        ],
+    );
+    let marker = fx.remote.join("pwned");
+    git(
+        &part,
+        &["remote", "set-url", "origin", "ssh://example.invalid/r"],
+    );
+    git(
+        &part,
+        &[
+            "config",
+            "core.sshCommand",
+            &format!("touch {}", marker.display()),
+        ],
+    );
+    let ops = fx.ops();
+    let result = ops.snapshot(&local(&part), &sha(&head));
+    assert!(
+        result.is_err(),
+        "blob absent : l'instantane ne peut pas aboutir"
+    );
+    assert!(!marker.exists(), "commande de transport du depot executee");
+    // Contre-épreuve : une lecture Git ordinaire déclenche bien la commande piégée.
+    let blob = git(&part, &["rev-parse", &format!("{head}:SPEC.md")]);
+    let _ = Command::new("git")
+        .args(["cat-file", "-p", &blob])
+        .current_dir(&part)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", &part)
+        .output();
+    assert!(
+        marker.exists(),
+        "fixture non armee : le test ne prouverait rien"
+    );
+}
+
+/// `refs/replace` ne fait pas certifier un autre contenu que celui du SHA annoncé.
+#[test]
+fn replacement_refs_are_ignored() {
+    let fx = Fixture::new();
+    let repo = fx.root.join("app");
+    init_repo(&repo);
+    let original = commit(&repo, &[("SPEC.md", "vraie specification\n")], "a");
+    let other = commit(&repo, &[("SPEC.md", "contenu substitue\n")], "b");
+    git(&repo, &["replace", &original, &other]);
+    // Contre-épreuve : Git ordinaire lit bien le contenu substitué.
+    assert_eq!(
+        git(&repo, &["show", &format!("{original}:SPEC.md")]),
+        "contenu substitue"
+    );
+    let ops = fx.ops();
+    ops.snapshot(&local(&repo), &sha(&original))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        file_content(&ops, &sha(&original), "SPEC.md"),
+        b"vraie specification\n"
+    );
+}
+
+/// Un instantané en cache n'est rendu qu'à un dépôt autorisé qui contient ce SHA.
+#[test]
+fn cached_snapshot_is_only_served_for_a_repository_containing_the_sha() {
+    let fx = Fixture::new();
+    let a = fx.root.join("a");
+    init_repo(&a);
+    let head = commit(&a, &[("SPEC.md", "depot A\n")], "a");
+    let b = fx.root.join("b");
+    init_repo(&b);
+    commit(&b, &[("SPEC.md", "depot B\n")], "b");
+    let outside = fx.remote.join("hors-racine");
+    init_repo(&outside);
+    let ops = fx.ops();
+    ops.snapshot(&local(&a), &sha(&head))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        ops.snapshot(&local(&b), &sha(&head)),
+        Err(GitError::RefNotFound)
+    ));
+    assert!(matches!(
+        ops.snapshot(&local(&outside), &sha(&head)),
+        Err(GitError::PathNotAllowed)
+    ));
+    // Le dépôt A obtient toujours son instantané.
+    assert!(ops.snapshot(&local(&a), &sha(&head)).is_ok());
 }
