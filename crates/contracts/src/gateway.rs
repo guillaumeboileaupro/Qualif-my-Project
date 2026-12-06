@@ -306,6 +306,8 @@ pub enum GatewayErrorCode {
     UnknownStep,
     /// Moteur Docker injoignable.
     RunnerUnavailable,
+    /// Passerelle saturée : réessayer (les demandes d'arrêt restent servies).
+    Busy,
     Internal,
 }
 

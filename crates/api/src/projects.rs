@@ -76,6 +76,11 @@ fn gateway_failure(code: GatewayErrorCode) -> Failure {
             ErrorCode::SnapshotTooLarge,
             "depot trop volumineux pour un instantane",
         ),
+        GatewayErrorCode::Busy => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::GatewayUnavailable,
+            "passerelle occupee, reessayer",
+        ),
         GatewayErrorCode::Timeout => (
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::GatewayUnavailable,

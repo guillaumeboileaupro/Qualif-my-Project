@@ -1,6 +1,8 @@
 //! Serveur sur socket Unix : une requête JSON par connexion. Les connexions sont servies en
-//! parallèle (au plus [`MAX_CONNECTIONS`]) pour qu'un arrêt de campagne puisse interrompre une
-//! étape en cours ; les opérations Git restent sérialisées par [`Gateway`]. Le socket est créé
+//! parallèle pour qu'un arrêt de campagne puisse interrompre une étape en cours ; les opérations
+//! Git restent sérialisées par [`Gateway`]. L'acceptation ne bloque jamais : au-delà de
+//! [`MAX_CONNECTIONS`] opérations en cours, seule une demande d'arrêt (`runner_kill`) est servie,
+//! toute autre reçoit `busy`. Le socket est créé
 //! dans un dossier 0700 et passé en 0600 : seul l'utilisateur de la passerelle peut s'y connecter.
 
 use std::{
@@ -11,16 +13,18 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
-    sync::{Condvar, Mutex},
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::Duration,
 };
 
-use qmp_contracts::gateway::{GatewayErrorCode, GatewayResponse, MAX_GATEWAY_MESSAGE_BYTES};
+use qmp_contracts::gateway::{
+    GatewayErrorCode, GatewayOperation, GatewayResponse, MAX_GATEWAY_MESSAGE_BYTES,
+};
 
 use crate::{DecodeError, Gateway, decode_request, handle};
 
-/// Connexions servies simultanément ; au-delà, l'acceptation attend.
+/// Opérations servies simultanément ; au-delà, seules les demandes d'arrêt sont servies.
 pub const MAX_CONNECTIONS: usize = 16;
 
 /// Crée le socket. Un ancien socket au même chemin est remplacé ; tout autre fichier est refusé.
@@ -51,13 +55,23 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
 ///
 /// # Errors
 /// Erreur d'E/S sur la connexion.
-pub fn serve_connection(mut stream: UnixStream, gateway: &Gateway) -> std::io::Result<()> {
+pub fn serve_connection(stream: UnixStream, gateway: &Gateway) -> std::io::Result<()> {
+    serve_one(stream, gateway, false)
+}
+
+/// Traite une connexion. Saturé, seule une demande d'arrêt est exécutée.
+fn serve_one(mut stream: UnixStream, gateway: &Gateway, saturated: bool) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut bytes = Vec::new();
     (&mut stream)
         .take(MAX_GATEWAY_MESSAGE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     let response = match decode_request(&bytes) {
+        Ok(request)
+            if saturated && !matches!(request.operation, GatewayOperation::RunnerKill { .. }) =>
+        {
+            GatewayResponse::error(GatewayErrorCode::Busy, "passerelle occupee, reessayer")
+        }
         Ok(request) => handle(gateway, &request),
         Err(DecodeError::UnsupportedVersion) => GatewayResponse::error(
             GatewayErrorCode::InvalidRequest,
@@ -70,35 +84,36 @@ pub fn serve_connection(mut stream: UnixStream, gateway: &Gateway) -> std::io::R
     stream.shutdown(std::net::Shutdown::Write)
 }
 
-/// Boucle d'acceptation : chaque connexion est servie par son propre fil, dans la limite de
-/// [`MAX_CONNECTIONS`]. Ne s'arrête qu'en cas d'erreur du socket d'écoute.
+/// Boucle d'acceptation avec la limite par défaut [`MAX_CONNECTIONS`].
 ///
 /// # Errors
 /// Erreur d'acceptation.
 pub fn serve(listener: &UnixListener, gateway: &Gateway) -> std::io::Result<()> {
-    let active = Mutex::new(0_usize);
-    let freed = Condvar::new();
+    serve_with_limit(listener, gateway, MAX_CONNECTIONS)
+}
+
+/// Boucle d'acceptation : chaque connexion est servie par son propre fil et l'acceptation ne
+/// bloque jamais. Au-delà de `limit` connexions en cours, la connexion est traitée en mode
+/// saturé (arrêts seulement). Ne s'arrête qu'en cas d'erreur du socket d'écoute.
+///
+/// # Errors
+/// Erreur d'acceptation.
+pub fn serve_with_limit(
+    listener: &UnixListener,
+    gateway: &Gateway,
+    limit: usize,
+) -> std::io::Result<()> {
+    let active = AtomicUsize::new(0);
     thread::scope(|scope| {
         for stream in listener.incoming() {
             let stream = stream?;
-            {
-                let mut count = active.lock().map_err(|_| std::io::Error::other("verrou"))?;
-                while *count >= MAX_CONNECTIONS {
-                    count = freed
-                        .wait(count)
-                        .map_err(|_| std::io::Error::other("verrou"))?;
-                }
-                *count += 1;
-            }
-            let (active, freed) = (&active, &freed);
+            let saturated = active.fetch_add(1, Ordering::SeqCst) >= limit;
+            let active = &active;
             scope.spawn(move || {
-                if let Err(e) = serve_connection(stream, gateway) {
+                if let Err(e) = serve_one(stream, gateway, saturated) {
                     eprintln!("qmp-gateway: connexion abandonnee : {}", e.kind());
                 }
-                if let Ok(mut count) = active.lock() {
-                    *count -= 1;
-                }
-                freed.notify_one();
+                active.fetch_sub(1, Ordering::SeqCst);
             });
         }
         Ok(())

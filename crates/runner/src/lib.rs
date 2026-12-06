@@ -81,6 +81,8 @@ pub struct RunnerConfig {
     pub allowed_images: BTreeSet<ImageDigest>,
     /// Plafonds appliqués à toute demande.
     pub caps: ResourceLimits,
+    /// Délai maximal d'un téléchargement d'image.
+    pub pull_timeout: Duration,
 }
 
 impl RunnerConfig {
@@ -99,6 +101,7 @@ impl RunnerConfig {
             docker: PathBuf::from("docker"),
             allowed_images,
             caps: Self::DEFAULT_CAPS,
+            pull_timeout: Duration::from_mins(30),
         }
     }
 }
@@ -112,6 +115,8 @@ pub enum RunnerError {
     ImageUnavailable,
     #[error("moteur Docker injoignable")]
     Unavailable,
+    #[error("delai depasse")]
+    Timeout,
     #[error("erreur interne du runner")]
     Internal(String),
 }
@@ -163,6 +168,24 @@ fn capture(
         }
         (kept, overflow)
     })
+}
+
+/// Attend la fin d'un processus jusqu'à `deadline` ; au-delà, le tue, l'attend et renvoie `None`.
+fn wait_until(
+    child: &mut Child,
+    deadline: Instant,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        thread::sleep(POLL);
+    }
 }
 
 /// Sortie bornée, expurgée puis tronquée à [`MAX_OUTPUT_BYTES`].
@@ -232,18 +255,8 @@ impl Runner {
             child.stderr.take().ok_or(RunnerError::Unavailable)?,
             1 << 16,
         );
-        let deadline = Instant::now() + ADMIN_TIMEOUT;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(RunnerError::Unavailable);
-            }
-            thread::sleep(POLL);
-        };
+        let status = wait_until(&mut child, Instant::now() + ADMIN_TIMEOUT)?
+            .ok_or(RunnerError::Unavailable)?;
         Ok(Output {
             status,
             stdout: out.join().map(|(b, _)| b).unwrap_or_default(),
@@ -279,8 +292,11 @@ impl Runner {
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|_| RunnerError::Unavailable)?;
-            if !child.wait()?.success() {
-                return Err(RunnerError::ImageUnavailable);
+            // Un téléchargement bloqué ne doit pas occuper la passerelle indéfiniment.
+            match wait_until(&mut child, Instant::now() + self.cfg.pull_timeout)? {
+                Some(status) if status.success() => {}
+                Some(_) => return Err(RunnerError::ImageUnavailable),
+                None => return Err(RunnerError::Timeout),
             }
         }
         self.env_names(image)
@@ -539,6 +555,21 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_process_is_killed_and_reaped_at_the_deadline() {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let start = Instant::now();
+        let status = wait_until(&mut child, Instant::now() + Duration::from_millis(200))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(status.is_none());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // Processus récolté : plus rien à attendre.
+        assert!(child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_some());
+    }
 
     #[test]
     fn requested_limits_are_capped_never_raised() {

@@ -103,6 +103,7 @@ impl From<RunnerError> for Failure {
             RunnerError::ImageNotAllowed => (GatewayErrorCode::ImageNotAllowed, None),
             RunnerError::ImageUnavailable => (GatewayErrorCode::ImageUnavailable, None),
             RunnerError::Unavailable => (GatewayErrorCode::RunnerUnavailable, None),
+            RunnerError::Timeout => (GatewayErrorCode::Timeout, None),
             RunnerError::Internal(d) => (GatewayErrorCode::Internal, Some(d.clone())),
         };
         Self {

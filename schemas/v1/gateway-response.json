@@ -68,6 +68,11 @@
           "description": "Moteur Docker injoignable.",
           "type": "string",
           "const": "runner_unavailable"
+        },
+        {
+          "description": "Passerelle saturée : réessayer (les demandes d'arrêt restent servies).",
+          "type": "string",
+          "const": "busy"
         }
       ]
     },

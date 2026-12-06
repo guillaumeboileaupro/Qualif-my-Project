@@ -79,6 +79,11 @@ struct Env {
 
 /// Dépôt local commité, passerelle (avec ou sans runner) servie sur un socket privé.
 fn env(with_runner: bool) -> Env {
+    env_limited(with_runner, server::MAX_CONNECTIONS)
+}
+
+/// Comme [`env`], avec une limite d'opérations simultanées choisie.
+fn env_limited(with_runner: bool, limit: usize) -> Env {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let base = fs::canonicalize(tmp.path()).unwrap_or_else(|e| panic!("{e}"));
     let root = base.join("repos");
@@ -115,7 +120,7 @@ fn env(with_runner: bool) -> Env {
     let listener = server::bind(&socket).unwrap_or_else(|e| panic!("{e}"));
     // Fil détaché : il se termine avec le processus de test.
     thread::spawn(move || {
-        let _ = server::serve(&listener, &gateway);
+        let _ = server::serve_with_limit(&listener, &gateway, limit);
     });
     Env {
         _tmp: tmp,
@@ -279,6 +284,87 @@ fn a_kill_request_is_served_while_a_step_is_running() {
         matches!(&outcome, GatewayOutcome::Ok { result: GatewayResult::RunnerFinished { report } } if report.outcome == RunOutcome::Killed),
         "{outcome:?}"
     );
+}
+
+/// Attend qu'un conteneur de la campagne tourne.
+fn wait_running(campaign: CampaignId) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let out = Command::new("docker")
+            .args([
+                "ps",
+                "-q",
+                "--filter",
+                &format!("label=qmp.campaign={}", campaign.0),
+            ])
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        if !out.stdout.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "etape jamais demarree");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_saturated_gateway_still_serves_kill_requests() {
+    if !docker_ready() {
+        return;
+    }
+    // Une seule opération simultanée : l'étape lente sature la passerelle.
+    let env = std::sync::Arc::new(env_limited(true, 1));
+    let campaign = CampaignId(Uuid::new_v4());
+    let worker = {
+        let env = env.clone();
+        thread::spawn(move || run(&env, campaign, "slow", image()))
+    };
+    wait_running(campaign);
+    let resolve = call(
+        &env,
+        GatewayOperation::GitSnapshot {
+            source: env.source.clone(),
+            commit_sha: env.sha.clone(),
+        },
+    );
+    assert_eq!(error_code(&resolve), Some(GatewayErrorCode::Busy));
+    let killed = call(
+        &env,
+        GatewayOperation::RunnerKill {
+            campaign_id: campaign,
+        },
+    );
+    assert!(
+        matches!(
+            killed,
+            GatewayOutcome::Ok {
+                result: GatewayResult::RunnerKilled { removed: 1 }
+            }
+        ),
+        "{killed:?}"
+    );
+    let outcome = worker.join().unwrap_or_else(|_| panic!("fil"));
+    assert!(
+        matches!(&outcome, GatewayOutcome::Ok { result: GatewayResult::RunnerFinished { report } } if report.outcome == RunOutcome::Killed),
+        "{outcome:?}"
+    );
+    // Libérée (dès que la connexion de l'étape est close), la passerelle sert de nouveau tout.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let snapshot = call(
+            &env,
+            GatewayOperation::GitSnapshot {
+                source: env.source.clone(),
+                commit_sha: env.sha.clone(),
+            },
+        );
+        if matches!(snapshot, GatewayOutcome::Ok { .. }) {
+            break;
+        }
+        assert_eq!(error_code(&snapshot), Some(GatewayErrorCode::Busy));
+        assert!(Instant::now() < deadline, "passerelle toujours saturee");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

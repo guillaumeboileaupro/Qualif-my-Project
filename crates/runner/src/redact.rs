@@ -14,6 +14,9 @@ struct Rule {
     with: &'static str,
 }
 
+/// Nom de variable ou de clé sensible.
+const SENSITIVE_NAME: &str = "[A-Z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)[A-Z0-9_.-]*";
+
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     let rule = |pattern: &str, with: &'static str| Rule {
         // Motifs constants, vérifiés par les tests.
@@ -36,9 +39,18 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
             REDACTED,
         ),
-        // Affectation d'une variable au nom sensible : le nom reste, la valeur disparaît.
+        // Affectation d'une variable au nom sensible, y compris clé JSON ou YAML entre guillemets :
+        // le nom et les guillemets restent, la valeur disparaît.
         rule(
-            r#"(?i)\b([A-Z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)[A-Z0-9_.-]*)(\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;]+)"#,
+            &format!(r#"(?i)\b({SENSITIVE_NAME})(["']?\s*[:=]\s*)"[^"\n]*""#),
+            "${1}${2}\"[EXPURGE]\"",
+        ),
+        rule(
+            &format!(r#"(?i)\b({SENSITIVE_NAME})(["']?\s*[:=]\s*)'[^'\n]*'"#),
+            "${1}${2}'[EXPURGE]'",
+        ),
+        rule(
+            &format!(r#"(?i)\b({SENSITIVE_NAME})(["']?\s*[:=]\s*)[^\s"',;}}\]]+"#),
             "${1}${2}[EXPURGE]",
         ),
         // Identifiants dans une URL : `scheme://user:motdepasse@hote`.
@@ -105,11 +117,27 @@ mod tests {
         let out = redact("DB_PASSWORD=hunter2 API_KEY: \"abc def\" token='t0k' user=alice");
         assert_eq!(
             out,
-            "DB_PASSWORD=[EXPURGE] API_KEY: [EXPURGE] token=[EXPURGE] user=alice"
+            "DB_PASSWORD=[EXPURGE] API_KEY: \"[EXPURGE]\" token='[EXPURGE]' user=alice"
         );
         assert_eq!(
             redact("https://bob:s3cr3t@example.invalid/x"),
             "https://bob:[EXPURGE]@example.invalid/x"
+        );
+    }
+
+    #[test]
+    fn structured_output_keys_are_redacted() {
+        assert_eq!(
+            redact(r#"{"DB_PASSWORD":"hunter2","api_key": "opaque-example-value","pin":12}"#),
+            r#"{"DB_PASSWORD":"[EXPURGE]","api_key": "[EXPURGE]","pin":12}"#
+        );
+        assert_eq!(
+            redact(r#"{"auth_token":123456}"#),
+            r#"{"auth_token":[EXPURGE]}"#
+        );
+        assert_eq!(
+            redact("secret_key: 'abc'\nname: x"),
+            "secret_key: '[EXPURGE]'\nname: x"
         );
     }
 
