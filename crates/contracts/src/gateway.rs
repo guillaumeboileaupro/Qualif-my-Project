@@ -52,6 +52,13 @@ impl TryFrom<String> for StepId {
     }
 }
 
+impl StepId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl From<StepId> for String {
     fn from(value: StepId) -> Self {
         value.0
@@ -80,6 +87,13 @@ impl TryFrom<String> for ArtifactRef {
                 "empreinte SHA-256 hexadecimale attendue",
             ))
         }
+    }
+}
+
+impl ArtifactRef {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
