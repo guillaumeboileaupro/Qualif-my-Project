@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod gateway;
+pub mod plan;
 
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 
@@ -43,6 +44,14 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::CreateCampaignRequest>("create-campaign-request"),
         ),
         ("campaign", schema_for::<api::Campaign>("campaign")),
+        (
+            "revise-plan-request",
+            schema_for::<api::RevisePlanRequest>("revise-plan-request"),
+        ),
+        (
+            "approve-campaign-request",
+            schema_for::<api::ApproveCampaignRequest>("approve-campaign-request"),
+        ),
         ("api-error", schema_for::<api::ApiError>("api-error")),
         ("health", schema_for::<api::Health>("health")),
         (

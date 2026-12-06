@@ -38,4 +38,4 @@ cargo run -p qmp-gateway -- --socket ~/.local/state/qmp/gateway.sock \
 La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
 
 ## Statut
-T02 et T03 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge. T04 en revue : passerelle Git, enregistrement des dépôts et ingestion documentaire. Aucun moteur de qualification implémenté. Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 à T04 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts et ingestion documentaire. T05 en revue : détection des technologies, plan de campagne et approbation unique. Aucun contrôle n'est encore exécuté (runner Docker : T06). Suivre le plan ; aucun commit direct sur main ni push forcé.

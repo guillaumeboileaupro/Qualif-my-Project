@@ -1,0 +1,1 @@
+{"scope": {"mode": "automatic"}, "resources": {"cpus": 64, "memory_mib": 4096, "disk_mib": 10240, "wall_clock_minutes": 60}}

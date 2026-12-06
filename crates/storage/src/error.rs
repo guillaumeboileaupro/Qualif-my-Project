@@ -1,3 +1,4 @@
+use qmp_contracts::plan::Permission;
 use qmp_domain::{CampaignState, TransitionError};
 
 /// Erreurs du stockage. Les messages ne contiennent ni contenu d'artefact ni secret ; seuls des
@@ -39,6 +40,10 @@ pub enum StorageError {
     Conflict(String),
     #[error("purge refusee : {0}")]
     PurgeRefused(&'static str),
+    #[error("le plan a change depuis sa lecture")]
+    PlanMismatch,
+    #[error("nouvelle approbation requise : {0:?}")]
+    ApprovalRequired(Vec<Permission>),
     #[error("donnee persistee invalide : {0}")]
     Corrupted(String),
 }

@@ -1,0 +1,1 @@
+{"project_id": "0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b", "commit_sha": "460bbbb847ee2fdaa06fdfce7432c12e6a270383", "scope": {"mode": "automatic"}, "ai": {"providers": ["claude_code", "ollama"], "cloud_data_consent": true}, "resources": {"cpus": 4, "memory_mib": 8192, "disk_mib": 20480, "wall_clock_minutes": 120}}

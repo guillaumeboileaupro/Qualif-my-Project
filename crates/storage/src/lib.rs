@@ -10,6 +10,7 @@ mod artifacts;
 mod campaigns;
 mod checkpoints;
 mod error;
+mod plans;
 mod projects;
 mod purge;
 
@@ -29,9 +30,10 @@ use sqlx::{
 };
 
 pub use artifacts::ArtifactStore;
-pub use campaigns::VersionId;
+pub use campaigns::{CampaignRecord, VersionId};
 pub use checkpoints::{Replay, StepDecision, StepStatus};
 pub use error::StorageError;
+pub use plans::StoredPlan;
 pub use projects::{NewDocument, ProjectRecord};
 pub use purge::{PurgeOptions, PurgeReport};
 

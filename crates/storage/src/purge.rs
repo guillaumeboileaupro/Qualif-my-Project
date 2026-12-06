@@ -145,6 +145,11 @@ impl Storage {
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+        // Plan courant et plan approuvé : chemins du dépôt, budget, permissions IA (F13).
+        sqlx::query("DELETE FROM campaign_plans WHERE campaign_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("UPDATE campaigns SET summary_json = ? WHERE id = ?")
             .bind(&summary)
             .bind(&id)

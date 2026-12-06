@@ -135,7 +135,7 @@ async fn open_applies_migrations_once_and_reopens() {
             .fetch_all(&mut conn)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied, vec![1, 2]);
+    assert_eq!(applied, vec![1, 2, 3]);
     let mode = fs::metadata(dir.path())
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions()

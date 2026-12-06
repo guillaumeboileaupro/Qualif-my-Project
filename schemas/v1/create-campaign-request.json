@@ -5,12 +5,30 @@
   "description": "`POST /v1/campaigns` : prépare un plan ; rien ne s'exécute avant approbation.",
   "type": "object",
   "properties": {
+    "ai": {
+      "$ref": "#/$defs/AiRequest",
+      "default": {
+        "cloud_data_consent": false,
+        "providers": []
+      }
+    },
     "commit_sha": {
       "$ref": "#/$defs/CommitSha"
     },
     "project_id": {
       "type": "string",
       "format": "uuid"
+    },
+    "resources": {
+      "description": "Budget ; absent : budget par défaut.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResourceBudget"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "scope": {
       "$ref": "#/$defs/CampaignScope"
@@ -23,6 +41,38 @@
     "scope"
   ],
   "$defs": {
+    "AiProvider": {
+      "description": "Fournisseur IA facultatif (F08). Claude Code et Codex reçoivent des données : ce sont des\nfournisseurs cloud. Ollama est local.",
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "ollama"
+      ]
+    },
+    "AiRequest": {
+      "description": "Usage de l'IA demandé pour une campagne (F08, F15). Désactivée par défaut.",
+      "type": "object",
+      "properties": {
+        "cloud_data_consent": {
+          "description": "Consentement explicite à l'envoi de données du dépôt à un fournisseur cloud ; obligatoire\npour Claude Code ou Codex.",
+          "type": "boolean",
+          "default": false
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiProvider"
+          },
+          "maxItems": 3,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "providers"
+      ]
+    },
     "Axis": {
       "description": "Axe de qualification (F05, F06).",
       "type": "string",
@@ -42,7 +92,7 @@
       "uniqueItems": true
     },
     "CampaignScope": {
-      "description": "Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).",
+      "description": "Périmètre d'une campagne (F04) : automatique (tous les contrôles applicables), ou axes choisis\n(au moins un), éventuellement restreints à certains composants détectés.",
       "oneOf": [
         {
           "description": "Variante struct (et non unitaire) pour que `deny_unknown_fields` refuse un `axes` parasite.",
@@ -64,6 +114,19 @@
             "axes": {
               "$ref": "#/$defs/AxisSet"
             },
+            "components": {
+              "description": "Racines des composants retenus ; absent : tous les composants détectés.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/ComponentRoot"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "uniqueItems": true
+            },
             "mode": {
               "type": "string",
               "const": "custom"
@@ -82,6 +145,49 @@
       "maxLength": 64,
       "minLength": 40,
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ComponentRoot": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(\\.|(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*)$"
+    },
+    "ResourceBudget": {
+      "description": "Budget de ressources de la campagne (F05 : fini).",
+      "type": "object",
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16,
+          "minimum": 1
+        },
+        "disk_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 262144,
+          "minimum": 256
+        },
+        "memory_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 65536,
+          "minimum": 256
+        },
+        "wall_clock_minutes": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 1440,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_mib",
+        "wall_clock_minutes"
+      ]
     }
   }
 }

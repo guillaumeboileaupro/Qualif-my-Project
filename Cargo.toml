@@ -25,6 +25,8 @@ qmp-contracts = { path = "crates/contracts" }
 qmp-api = { path = "crates/api" }
 qmp-storage = { path = "crates/storage" }
 qmp-gateway = { path = "crates/gateway" }
+qmp-adapters = { path = "crates/adapters" }
+qmp-engine = { path = "crates/engine" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "=1.0.229", features = ["derive"] }

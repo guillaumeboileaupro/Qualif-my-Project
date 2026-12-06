@@ -5,7 +5,7 @@ description: Préparer et transmettre le référentiel d'un dépôt à Qualif-my
 
 # Skill d'intégration
 
-Contrat v1 (schémas dans `schemas/v1/`). L'enregistrement et l'ingestion documentaire sont implémentés (T04). La création de campagne répond `501` jusqu'à T05. Le port et le jeton viennent de la configuration locale : ne jamais inventer un jeton.
+Contrat v1 (schémas dans `schemas/v1/`). L'enregistrement, l'ingestion documentaire (T04) et le plan de campagne (T05) sont implémentés. Aucun contrôle ne s'exécute avant le runner (T06). Le port et le jeton viennent de la configuration locale : ne jamais inventer un jeton.
 
 Toutes les requêtes portent `Authorization: Bearer <jeton>` et `Content-Type: application/json`. Les erreurs suivent `api-error.json`. Elles indiquent les champs fautifs sans reprendre leur contenu.
 
@@ -26,7 +26,14 @@ Toutes les requêtes portent `Authorization: Bearer <jeton>` et `Content-Type: a
    - Un autre SHA du même dépôt est accepté : son instantané est créé à la demande.
    - Rejouer la même soumission est sans effet (`unchanged`). Un document inféré révisé est `replaced`. Un document déjà validé par l'utilisateur ne peut pas être remplacé (`conflict`, 409).
 4. **Si la documentation manque** : la réponse liste `missing_kinds` (spécification, architecture, agents, readme absents pour ce SHA). Proposer alors des documents `inferred`. Lorsque `requires_validation` vaut `true`, présenter ce référentiel à l'utilisateur comme une **proposition à valider**, jamais comme des exigences approuvées. Ne pas assimiler le comportement actuel du code au besoin.
-5. **Demander un plan de campagne** : `POST /v1/campaigns` avec `project_id`, `commit_sha` et `scope` (`{"mode":"automatic"}` ou `{"mode":"custom","axes":[...]}`). Disponible avec T05. Présenter le plan à l'utilisateur ; ne pas contourner l'approbation.
+5. **Demander un plan de campagne.** `POST /v1/campaigns` avec `project_id`, `commit_sha` et `scope` :
+   - `{"mode":"automatic"}` : tous les axes, tous les composants détectés ;
+   - `{"mode":"custom","axes":["security"],"components":["api"]}` : axes choisis, composants facultatifs (racines du plan, `.` pour la racine du dépôt).
+   - `ai` est facultatif, par exemple `{"providers":["ollama"]}`. Pour `claude_code` ou `codex`, `"cloud_data_consent":true` est obligatoire et ne doit venir que d'un accord explicite de l'utilisateur, jamais d'une déduction du skill.
+   - La réponse (`campaign.json`) contient `planning` : le plan (composants, technologies non vérifiées, contrôles, outils, images, téléchargements, réseau, budget et IA), son empreinte `sha256` et l'état `approval`.
+   - **Présenter ce plan à l'utilisateur tel quel.** Les technologies `unverified` et les contrôles `not_verified` ne seront pas vérifiés : le dire.
+   - **Ne jamais approuver à la place de l'utilisateur.** L'approbation (`POST /v1/campaigns/{id}/approve` avec `{"plan_sha256":"<planning.sha256>"}`) appartient à l'utilisateur. Elle ne vaut que pour l'empreinte exacte du plan lu (`plan_mismatch` sinon).
+   - Une révision (`POST /v1/campaigns/{id}/plan`) qui élargit les permissions (`planning.approval.widened`) exige une nouvelle approbation avant toute reprise (`approval_required`).
 6. **Suivre l'état** : signaler les quotas et les erreurs, et ne reprendre qu'une campagne existante. Ne déclencher ni correction ni publication sans accord.
 7. **Restituer** les résultats avec leurs preuves et leurs limites. Proposer l'intégration des tests dans une PR séparée si l'utilisateur le demande.
 

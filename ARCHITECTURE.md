@@ -79,8 +79,29 @@ Implémenté en T04 :
   - Un document validé par l'utilisateur est figé.
   - La réponse signale les natures manquantes et la nécessité de valider un référentiel inféré.
 
+Implémenté en T05 :
+- **Détection (`crates/adapters`)** : fonction pure sur les seuls chemins du manifeste d'instantané ; aucun contenu lu, rien d'exécuté.
+  - Un composant est le dossier d'un manifeste d'un écosystème pris en charge : `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` ou `Pipfile` ; `package.json` ; `Cargo.toml`. Un manifeste sous un composant du même écosystème est un membre de celui-ci (espace de travail).
+  - JS devient TS avec `tsconfig.json` ou des sources TypeScript. Les dépôts mixtes donnent un composant par écosystème.
+  - Les dossiers de dépendances et de sorties (`node_modules`, `target`, `.venv`, `dist`, `build`...) sont ignorés.
+  - Langages sans adaptateur (Go, JVM, Ruby, PHP, .NET, C/C++, Swift, Elixir, Dart) et sources hors de tout composant : signalés `unverified`, jamais exécutés.
+  - Les frameworks ne sont repérés que par fichier caractéristique (`manage.py`, `vite.config.*`...), à titre informatif.
+- **Registre** : table statique ordonnée (Python, Node, Rust). Elle donne les manifestes, les lockfiles, les outils par axe, l'image de base et les sources de téléchargement de chaque outil. Robustesse et performances n'ont pas encore d'outil : contrôles `not_verified` (T10).
+- **Plan (`crates/engine`)** : listes triées, sans horodatage. La même entrée donne le même JSON et la même empreinte SHA-256.
+  - Il explicite composants, contrôles, outils, images, téléchargements, réseau (préparation seulement, tests coupés), budget borné et IA (désactivée par défaut).
+  - Un fournisseur cloud exige un consentement explicite.
+  - Versions d'outils et digests d'images restent absents jusqu'à T06-T09 ; ils seront figés avant toute exécution.
+- **Approbation** :
+  - Migration 0003 : plan canonique et empreinte, revérifiée à chaque lecture, et dernier plan approuvé complet.
+  - L'approbation vise l'empreinte exacte lue par l'utilisateur.
+  - Une révision (en attente ou en pause) conserve l'approbation. La reprise est refusée si le plan élargit une permission : périmètre exécuté, outils, images, téléchargements, réseau, ressources, fournisseurs IA, données cloud.
+  - Les vérifications et la transition se font dans une même transaction.
+  - En pause, approuver n'entraîne pas la reprise.
+  - La purge supprime le plan courant et le plan approuvé ; une campagne purgée n'expose plus de plan.
+- **Détection** : coût linéaire en nombre de chemins (rattachement de chaque chemin à son composant par ses dossiers ancêtres), pour rester borné sur les instantanés de 100 000 fichiers.
+
 ## Contrats REST proposés
-POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
+POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 
 ## Adaptateurs
 Interface detect/plan/run/normalize. Python : pytest/coverage, pip-audit, Bandit ; JS/TS : scripts de test existants, couverture native, audit dépendances ; Rust : cargo test, cargo audit, couverture compatible. Outils candidats, pas de versions ni disponibilité garanties. Réutiliser les outils existants, tests de mutation et benchmarks ciblés selon support. Pas de commande issue de l'IA exécutée sans validation structurée.

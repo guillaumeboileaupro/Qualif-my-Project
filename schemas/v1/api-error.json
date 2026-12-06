@@ -69,6 +69,21 @@
           "description": "Modification refusée d'une ressource figée (document validé par l'utilisateur).",
           "type": "string",
           "const": "conflict"
+        },
+        {
+          "description": "Opération impossible dans l'état actuel de la campagne.",
+          "type": "string",
+          "const": "invalid_state"
+        },
+        {
+          "description": "Le plan a changé depuis sa lecture : le relire avant de l'approuver.",
+          "type": "string",
+          "const": "plan_mismatch"
+        },
+        {
+          "description": "Le plan courant n'est pas couvert par l'approbation : nouvelle approbation requise.",
+          "type": "string",
+          "const": "approval_required"
         }
       ]
     }
