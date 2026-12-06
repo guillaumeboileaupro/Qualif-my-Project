@@ -76,18 +76,26 @@ mod tests {
 
     #[test]
     fn known_secret_formats_are_redacted() {
-        let fake = [
-            "ghp_0123456789abcdefghijABCDEFGHIJ",
-            "github_pat_11ABCDEFG0123456789_abcdefghijklmnop",
-            "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV",
-            "AKIAABCDEFGHIJKLMNOP",
-            "xoxb-1234567890-abcdefghij",
-            "glpat-ABCDEFGHIJKLMNOPQRST",
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-        ];
-        for secret in fake {
+        // Jetons factices assemblés à l'exécution : le texte source ne ressemble à aucun secret
+        // (détection de secrets de la CI).
+        let fake: Vec<String> = [
+            ("ghp_", "0123456789abcdefghijABCDEFGHIJ"),
+            ("github_pat_", "11ABCDEFG0123456789_abcdefghijklmnop"),
+            ("sk-ant-", "api03-ABCDEFGHIJKLMNOPQRSTUV"),
+            ("AKIA", "ABCDEFGHIJKLMNOP"),
+            ("xoxb-", "1234567890-abcdefghij"),
+            ("glpat-", "ABCDEFGHIJKLMNOPQRST"),
+            (
+                "eyJhbGciOiJIUzI1NiJ9.",
+                "eyJzdWIiOiJ4In0.c2lnbmF0dXJlLWZhY3RpY2U",
+            ),
+        ]
+        .iter()
+        .map(|(prefix, rest)| format!("{prefix}{rest}"))
+        .collect();
+        for secret in &fake {
             let out = redact(&format!("avant {secret} apres"));
-            assert!(!out.contains(secret), "{out}");
+            assert!(!out.contains(secret.as_str()), "{out}");
             assert!(out.contains(REDACTED) && out.contains("avant") && out.contains("apres"));
         }
     }

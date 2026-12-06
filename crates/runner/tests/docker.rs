@@ -289,9 +289,11 @@ fn outputs_are_bounded_and_redacted_and_host_env_is_not_inherited() {
     let r = run(
         &runner,
         &tree,
-        &shell(
-            "echo GITHUB_TOKEN=ghp_0123456789abcdefghijABCDEFGHIJ; env | sort; head -c 1048576 /dev/zero | tr '\\0' a >&2",
-        ),
+        // Jeton factice assemblé à l'exécution (détection de secrets de la CI).
+        &shell(&format!(
+            "echo GITHUB_TOKEN={}{}; env | sort; head -c 1048576 /dev/zero | tr '\\0' a >&2",
+            "ghp_", "0123456789abcdefghijABCDEFGHIJ"
+        )),
         limits(30),
     );
     assert!(!r.stdout.contains("ghp_0123456789"), "{}", r.stdout);
