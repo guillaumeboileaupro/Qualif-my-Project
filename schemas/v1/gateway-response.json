@@ -35,16 +35,40 @@
     },
     "GatewayErrorCode": {
       "description": "Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni\nsortie brute de Git.",
-      "type": "string",
-      "enum": [
-        "invalid_request",
-        "path_not_allowed",
-        "repo_unavailable",
-        "ref_not_found",
-        "snapshot_too_large",
-        "timeout",
-        "unsupported",
-        "internal"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "invalid_request",
+            "path_not_allowed",
+            "repo_unavailable",
+            "ref_not_found",
+            "snapshot_too_large",
+            "timeout",
+            "unsupported",
+            "internal"
+          ]
+        },
+        {
+          "description": "Image absente de la liste autorisée de la passerelle.",
+          "type": "string",
+          "const": "image_not_allowed"
+        },
+        {
+          "description": "Image autorisée mais absente localement : `runner_pull` d'abord.",
+          "type": "string",
+          "const": "image_unavailable"
+        },
+        {
+          "description": "Étape absente du registre figé.",
+          "type": "string",
+          "const": "unknown_step"
+        },
+        {
+          "description": "Moteur Docker injoignable.",
+          "type": "string",
+          "const": "runner_unavailable"
+        }
       ]
     },
     "GatewayOutcome": {
@@ -135,6 +159,64 @@
             "kind",
             "manifest"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "runner_finished"
+            },
+            "report": {
+              "$ref": "#/$defs/RunReport"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "report"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "runner_killed"
+            },
+            "removed": {
+              "description": "Conteneurs de la campagne arrêtés et supprimés.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "removed"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "env_names": {
+              "description": "Noms des variables d'environnement définies par l'image (valeurs jamais transmises).",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "runner_pulled"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "env_names"
+          ]
         }
       ]
     },
@@ -187,6 +269,128 @@
       "maxLength": 1024,
       "minLength": 1,
       "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "ResourceLimits": {
+      "description": "Limites demandées ; la passerelle applique en plus ses propres plafonds.",
+      "type": "object",
+      "properties": {
+        "cpu_millis": {
+          "description": "Millièmes de CPU.",
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 8000,
+          "minimum": 100
+        },
+        "memory_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16384,
+          "minimum": 64
+        },
+        "pids": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4096,
+          "minimum": 16
+        },
+        "scratch_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16384,
+          "minimum": 16
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 21600,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cpu_millis",
+        "memory_mib",
+        "pids",
+        "timeout_seconds",
+        "scratch_mib"
+      ]
+    },
+    "RunOutcome": {
+      "description": "Issue d'une étape conteneurisée.",
+      "oneOf": [
+        {
+          "description": "Le processus de l'étape s'est terminé ; voir `exit_code`.",
+          "type": "string",
+          "const": "exited"
+        },
+        {
+          "description": "Délai dépassé : conteneur tué par le moteur.",
+          "type": "string",
+          "const": "timed_out"
+        },
+        {
+          "description": "Mémoire dépassée : conteneur tué par le noyau.",
+          "type": "string",
+          "const": "out_of_memory"
+        },
+        {
+          "description": "Arrêté par une demande `runner_kill`.",
+          "type": "string",
+          "const": "killed"
+        }
+      ]
+    },
+    "RunReport": {
+      "description": "Rapport d'exécution. Les sorties sont tronquées et expurgées des secrets reconnus.",
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "limits": {
+          "description": "Limites réellement appliquées, après plafonnement par la passerelle.",
+          "$ref": "#/$defs/ResourceLimits"
+        },
+        "network": {
+          "description": "Réseau ouvert : étape de préparation du registre.",
+          "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/RunOutcome"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "stderr_truncated": {
+          "type": "boolean"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "stdout_truncated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "stdout",
+        "stderr",
+        "stdout_truncated",
+        "stderr_truncated",
+        "duration_ms",
+        "limits",
+        "network"
+      ]
     },
     "SnapshotFile": {
       "description": "Fichier d'un instantané.",

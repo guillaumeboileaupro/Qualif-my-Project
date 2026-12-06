@@ -89,12 +89,15 @@
           ]
         },
         {
-          "description": "Lance une étape en conteneur durci, hors réseau ; durcissement non paramétrable.",
+          "description": "Exécute une étape du registre figé de la passerelle dans un conteneur durci, jusqu'à sa\nfin. L'instantané du SHA est monté en lecture seule et copié dans un espace jetable. Le\ndurcissement et le réseau (coupé, sauf étape de préparation du registre) ne sont pas\nparamétrables ; les limites sont plafonnées par la passerelle.",
           "type": "object",
           "properties": {
             "campaign_id": {
               "type": "string",
               "format": "uuid"
+            },
+            "commit_sha": {
+              "$ref": "#/$defs/CommitSha"
             },
             "image": {
               "$ref": "#/$defs/ImageDigest"
@@ -104,7 +107,10 @@
             },
             "op": {
               "type": "string",
-              "const": "runner_start"
+              "const": "runner_run"
+            },
+            "source": {
+              "$ref": "#/$defs/ProjectSource"
             },
             "step": {
               "$ref": "#/$defs/StepId"
@@ -114,6 +120,8 @@
           "required": [
             "op",
             "campaign_id",
+            "source",
+            "commit_sha",
             "image",
             "step",
             "limits"
@@ -136,6 +144,24 @@
           "required": [
             "op",
             "campaign_id"
+          ]
+        },
+        {
+          "description": "Télécharge une image autorisée, par digest, et inventorie ses variables d'environnement.",
+          "type": "object",
+          "properties": {
+            "image": {
+              "$ref": "#/$defs/ImageDigest"
+            },
+            "op": {
+              "type": "string",
+              "const": "runner_pull"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "image"
           ]
         },
         {

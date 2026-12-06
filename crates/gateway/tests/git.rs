@@ -629,11 +629,11 @@ fn requests_round_trip_over_the_unix_socket() {
             & 0o777,
         0o600
     );
-    let ops = fx.ops();
+    let gateway = qmp_gateway::Gateway::new(fx.ops());
     let server = std::thread::spawn(move || {
         for _ in 0..3 {
             let (stream, _) = listener.accept().unwrap_or_else(|e| panic!("{e}"));
-            server::serve_connection(stream, &ops).unwrap_or_else(|e| panic!("{e}"));
+            server::serve_connection(stream, &gateway).unwrap_or_else(|e| panic!("{e}"));
         }
     });
     let request = GatewayRequest {
@@ -649,7 +649,7 @@ fn requests_round_trip_over_the_unix_socket() {
         response.outcome,
         GatewayOutcome::Ok { result: GatewayResult::GitResolved { ref commit_sha, .. } } if commit_sha.as_str() == head
     ));
-    // Opération d'une tâche ultérieure : refus explicite.
+    // Passerelle sans runner : opération de conteneur refusée explicitement.
     let kill = GatewayRequest {
         protocol_version: 1,
         operation: GatewayOperation::RunnerKill {
@@ -661,7 +661,7 @@ fn requests_round_trip_over_the_unix_socket() {
     assert!(matches!(
         response.outcome,
         GatewayOutcome::Error {
-            code: GatewayErrorCode::Unsupported,
+            code: GatewayErrorCode::RunnerUnavailable,
             ..
         }
     ));

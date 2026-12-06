@@ -100,6 +100,21 @@ Implémenté en T05 :
   - La purge supprime le plan courant et le plan approuvé ; une campagne purgée n'expose plus de plan.
 - **Détection** : coût linéaire en nombre de chemins (rattachement de chaque chemin à son composant par ses dossiers ancêtres), pour rester borné sur les instantanés de 100 000 fichiers.
 
+Implémenté en T06 :
+- **Exécuteur (`crates/runner`)**, appelé par la passerelle hôte. Le moteur Docker n'est jamais exposé à l'application ni aux conteneurs.
+  - Options fixes de `docker run` : `--pull never`, `--read-only`, utilisateur `65534:65534`, `--cap-drop ALL`, `no-new-privileges`, `--ipc private`, `ulimit` core 0 et nofile.
+  - Réseau `none`. Seules les étapes de préparation inscrites au registre ont `bridge`.
+  - Limites : `--pids-limit`, `--memory` égal à `--memory-swap`, `--cpus`, tmpfs `/work` (taille demandée) et `/tmp` (64 Mio), toutes plafonnées par la passerelle.
+  - Source : l'arbre de l'instantané est monté en lecture seule (`--mount ...,readonly`) puis copié dans `/work/repo` par un script d'amorce constant. La commande de l'étape lui est passée en paramètres positionnels, jamais interpolée.
+- **Images** : seules les images épinglées par digest et autorisées par la passerelle sont utilisables. `runner_pull` les télécharge et inventorie les noms de leurs variables d'environnement, sans leurs valeurs.
+- **Délai** : le conteneur est arrêté par le moteur (`docker kill`). `docker inspect` distingue fin normale, délai, mémoire dépassée (`OOMKilled`) et arrêt demandé.
+- **Nettoyage** : `docker rm -f` après chaque étape, quelle qu'en soit l'issue, puis vérification qu'aucun conteneur ne subsiste. `runner_kill` vise les étiquettes de la campagne. Au démarrage, la passerelle supprime les conteneurs `qmp.managed` résiduels.
+- **Sorties** : 256 Kio par flux, expurgées (formats de jetons connus, clés PEM, affectations `*TOKEN*=`, identifiants dans les URL).
+- **Passerelle** :
+  - `runner_run` exécute une étape du registre figé sur l'instantané du SHA, validé pour ce dépôt.
+  - Les connexions sont servies en parallèle (16 au plus) : un arrêt de campagne interrompt une étape en cours. Les opérations Git restent sérialisées.
+  - Sans Docker joignable, seules les opérations Git sont servies.
+
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 

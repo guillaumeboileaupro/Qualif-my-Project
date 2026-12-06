@@ -1284,6 +1284,7 @@ dependencies = [
  "jsonschema",
  "qmp-contracts",
  "qmp-domain",
+ "qmp-runner",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1294,6 +1295,15 @@ dependencies = [
 [[package]]
 name = "qmp-runner"
 version = "0.0.1"
+dependencies = [
+ "qmp-contracts",
+ "qmp-domain",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "uuid",
+]
 
 [[package]]
 name = "qmp-storage"

@@ -1,0 +1,1 @@
+{"protocol_version": 1, "operation": {"op": "runner_pull", "image": "busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8"}}

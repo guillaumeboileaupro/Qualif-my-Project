@@ -87,7 +87,7 @@ pub async fn env(gateway_running: bool) -> Env {
         let listener = server::bind(&socket).unwrap_or_else(|e| panic!("{e}"));
         // Fil détaché : il se termine avec le processus de test.
         std::thread::spawn(move || {
-            let _ = server::serve(&listener, &ops);
+            let _ = server::serve(&listener, &qmp_gateway::Gateway::new(ops));
         });
     }
     let storage = qmp_storage::Storage::open(&base.join("data"))
