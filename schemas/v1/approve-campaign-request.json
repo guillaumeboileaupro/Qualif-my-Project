@@ -1,0 +1,25 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/approve-campaign-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApproveCampaignRequest",
+  "description": "`POST /v1/campaigns/{id}/approve` : approuve exactement le plan présenté.",
+  "type": "object",
+  "properties": {
+    "plan_sha256": {
+      "description": "Empreinte `plan_sha256` du plan lu par l'utilisateur.",
+      "$ref": "#/$defs/ArtifactRef"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "plan_sha256"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

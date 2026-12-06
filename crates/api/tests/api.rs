@@ -168,6 +168,7 @@ async fn every_documented_route_requires_the_token() {
         (Method::POST, format!("/v1/projects/{PROJECT}/documents")),
         (Method::POST, "/v1/campaigns".to_owned()),
         (Method::GET, format!("/v1/campaigns/{PROJECT}")),
+        (Method::POST, format!("/v1/campaigns/{PROJECT}/plan")),
         (Method::POST, format!("/v1/campaigns/{PROJECT}/approve")),
         (Method::POST, format!("/v1/campaigns/{PROJECT}/resume")),
         (Method::POST, format!("/v1/campaigns/{PROJECT}/cancel")),

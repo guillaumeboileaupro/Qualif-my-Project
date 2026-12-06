@@ -41,7 +41,7 @@ const EXPECTED_KINDS: [DocumentKind; 4] = [
     DocumentKind::Readme,
 ];
 
-fn internal() -> Failure {
+pub(crate) fn internal() -> Failure {
     Failure::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Internal,
@@ -49,7 +49,7 @@ fn internal() -> Failure {
     )
 }
 
-fn storage_failure(error: &StorageError) -> Failure {
+pub(crate) fn storage_failure(error: &StorageError) -> Failure {
     tracing::error!(%error, "stockage");
     internal()
 }
@@ -127,7 +127,7 @@ async fn gateway_call(
 }
 
 /// Version (projet, SHA) avec instantané ; le crée au besoin. Renvoie le manifeste.
-async fn ensure_snapshot(
+pub(crate) async fn ensure_snapshot(
     state: &AppState,
     project: ProjectId,
     source: &ProjectSource,

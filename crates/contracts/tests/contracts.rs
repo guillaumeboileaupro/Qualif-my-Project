@@ -50,6 +50,10 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
             serde_json::from_value::<api::CreateCampaignRequest>(v).is_ok()
         }
         "campaign" => serde_json::from_value::<api::Campaign>(v).is_ok(),
+        "revise-plan-request" => serde_json::from_value::<api::RevisePlanRequest>(v).is_ok(),
+        "approve-campaign-request" => {
+            serde_json::from_value::<api::ApproveCampaignRequest>(v).is_ok()
+        }
         "api-error" => serde_json::from_value::<api::ApiError>(v).is_ok(),
         "health" => serde_json::from_value::<api::Health>(v).is_ok(),
         "gateway-request" => serde_json::from_value::<gateway::GatewayRequest>(v).is_ok(),
@@ -119,8 +123,10 @@ fn invalid_fixtures_are_rejected_by_types_where_expressible() {
     // Limites portées uniquement par le schéma (bornes numériques, tailles de listes) :
     // le schéma est obligatoire en entrée de l'API et de la passerelle.
     // Le type `Uuid` accepte aussi les formes sans tirets ou `urn:uuid:` : seul le schéma les refuse.
-    const SCHEMA_ONLY: [&str; 4] = [
+    const SCHEMA_ONLY: [&str; 6] = [
         "create-campaign-request.uuid-simple.json",
+        "revise-plan-request.components-empty.json",
+        "revise-plan-request.budget-over-cap.json",
         "submit-documents-request.empty.json",
         "gateway-request.limits-over-cap.json",
         "gateway-request.version-2.json",

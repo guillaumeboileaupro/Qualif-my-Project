@@ -1,0 +1,251 @@
+//! T05 de bout en bout : détection d'un dépôt mixte, plan explicite, approbation unique,
+//! révision et reprise sans élargissement implicite (F03, F04).
+
+mod common;
+
+use axum::http::StatusCode;
+use common::{Env, assert_valid, commit, env, get, post, register};
+use qmp_contracts::api::CampaignId;
+use qmp_domain::CampaignState;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// Dépôt mixte Rust + TypeScript + Python, avec du Java non pris en charge.
+async fn mixed_project(env: &Env) -> (String, String) {
+    commit(
+        &env.repo,
+        &[
+            ("Cargo.toml", "[package]\nname = \"x\"\n"),
+            ("Cargo.lock", ""),
+            ("src/main.rs", "fn main() {}\n"),
+            ("web/package.json", "{}\n"),
+            ("web/tsconfig.json", "{}\n"),
+            ("web/src/app.ts", "export {};\n"),
+            ("api/pyproject.toml", "[project]\nname = \"api\"\n"),
+            ("api/app.py", "print(1)\n"),
+            ("legacy/Main.java", "class Main {}\n"),
+        ],
+    );
+    let (status, body) = post(&env.app, "/v1/projects", &register(&env.repo, "main")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    (
+        body["id"].as_str().unwrap_or_default().to_owned(),
+        body["commit_sha"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+async fn create(env: &Env, body: &Value) -> (StatusCode, Value) {
+    post(&env.app, "/v1/campaigns", body).await
+}
+
+fn uri(campaign: &Value, action: &str) -> String {
+    let id = campaign["id"].as_str().unwrap_or_default();
+    if action.is_empty() {
+        format!("/v1/campaigns/{id}")
+    } else {
+        format!("/v1/campaigns/{id}/{action}")
+    }
+}
+
+async fn approve(env: &Env, campaign: &Value, sha: &Value) -> (StatusCode, Value) {
+    post(
+        &env.app,
+        &uri(campaign, "approve"),
+        &json!({"plan_sha256": sha}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_mixed_repository_gets_an_explicit_deterministic_plan_awaiting_approval() {
+    let env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let request = json!({"project_id": project, "commit_sha": sha, "scope": {"mode": "automatic"}});
+    let (status, campaign) = create(&env, &request).await;
+    assert_eq!(status, StatusCode::CREATED, "{campaign}");
+    assert_valid("campaign", &campaign);
+    assert_eq!(campaign["state"], "awaiting_approval");
+    assert_eq!(campaign["approval"]["required"], true);
+    let plan = &campaign["plan"];
+    let components: Vec<(&str, &str)> = plan["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            (
+                c["root"].as_str().unwrap_or_default(),
+                c["language"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        components,
+        vec![(".", "rust"), ("api", "python"), ("web", "typescript")]
+    );
+    assert_eq!(
+        plan["unverified"],
+        json!([{"language": "jvm", "reason": "unsupported_language",
+                "evidence": ["legacy/Main.java"], "file_count": 1}])
+    );
+    assert_eq!(
+        plan["network"],
+        json!({"preparation": true, "tests": false})
+    );
+    assert_eq!(plan["ai"], json!({"providers": [], "cloud_data": false}));
+
+    // Même dépôt, même demande : même plan, même empreinte.
+    let (_, again) = create(&env, &request).await;
+    assert_ne!(again["id"], campaign["id"]);
+    assert_eq!(again["plan_sha256"], campaign["plan_sha256"]);
+    let (status, read) = get(&env.app, &uri(&campaign, "")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read, campaign);
+}
+
+#[tokio::test]
+async fn invalid_scope_and_missing_consent_are_refused_before_any_campaign_exists() {
+    let env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let cases = [
+        (
+            json!({"mode": "custom", "axes": ["security"], "components": ["legacy"]}),
+            json!({"providers": []}),
+            "/scope/components",
+        ),
+        (
+            json!({"mode": "automatic"}),
+            json!({"providers": ["codex"]}),
+            "/ai/cloud_data_consent",
+        ),
+    ];
+    for (scope, ai, field) in cases {
+        let (status, body) = create(
+            &env,
+            &json!({"project_id": project, "commit_sha": sha, "scope": scope, "ai": ai}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["code"], "invalid_value");
+        assert_eq!(body["fields"], json!([field]));
+    }
+    let (status, body) = create(
+        &env,
+        &json!({"project_id": Uuid::new_v4(), "commit_sha": sha, "scope": {"mode": "automatic"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test]
+async fn only_the_exact_plan_read_can_be_approved_once() {
+    let env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let (_, campaign) = create(
+        &env,
+        &json!({"project_id": project, "commit_sha": sha,
+                "scope": {"mode": "custom", "axes": ["functional"], "components": ["api"]}}),
+    )
+    .await;
+    let read_sha = campaign["plan_sha256"].clone();
+
+    // Le plan change entre la lecture et l'approbation : l'ancienne empreinte est refusée.
+    let (status, revised) = post(
+        &env.app,
+        &uri(&campaign, "plan"),
+        &json!({"scope": {"mode": "custom", "axes": ["functional", "security"], "components": ["api"]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{revised}");
+    assert_ne!(revised["plan_sha256"], read_sha);
+    let (status, body) = approve(&env, &campaign, &read_sha).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "plan_mismatch");
+
+    let (status, approved) = approve(&env, &campaign, &revised["plan_sha256"]).await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_valid("campaign", &approved);
+    assert_eq!(approved["state"], "running");
+    assert_eq!(approved["approval"]["required"], false);
+    assert_eq!(
+        approved["approval"]["approved_plan_sha256"],
+        revised["plan_sha256"]
+    );
+    // En cours : plus de révision, et la reprise n'a pas de sens.
+    let (status, body) = post(
+        &env.app,
+        &uri(&campaign, "plan"),
+        &json!({"scope": {"mode": "automatic"}}),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("invalid_state"))
+    );
+    let (status, body) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("invalid_state"))
+    );
+}
+
+#[tokio::test]
+async fn resuming_after_a_widening_revision_requires_a_new_approval() {
+    let env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let (_, campaign) = create(
+        &env,
+        &json!({"project_id": project, "commit_sha": sha,
+                "scope": {"mode": "custom", "axes": ["functional"], "components": ["api"]}}),
+    )
+    .await;
+    let (status, _) = approve(&env, &campaign, &campaign["plan_sha256"]).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = CampaignId(
+        Uuid::parse_str(campaign["id"].as_str().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}")),
+    );
+    // Pause (quota, interruption) : posée par le moteur, simulée ici.
+    env.storage
+        .transition_campaign(id, CampaignState::Paused)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    // Révision qui ajoute Ollama et un composant : permissions élargies, nommées.
+    let (status, revised) = post(
+        &env.app,
+        &uri(&campaign, "plan"),
+        &json!({"scope": {"mode": "custom", "axes": ["functional"], "components": ["api", "web"]},
+                "ai": {"providers": ["ollama"]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{revised}");
+    assert_eq!(revised["state"], "paused");
+    assert_eq!(revised["approval"]["required"], true);
+    assert_eq!(
+        revised["approval"]["widened"],
+        json!(["scope", "tools", "images", "downloads", "ai_providers"])
+    );
+    let (status, body) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "approval_required");
+
+    // Nouvelle approbation : la campagne reste en pause, la reprise est un acte distinct.
+    let (status, approved) = approve(&env, &campaign, &revised["plan_sha256"]).await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "paused");
+    let (status, resumed) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["state"], "running");
+}
+
+#[tokio::test]
+async fn unknown_campaigns_are_not_found() {
+    let env = env(true).await;
+    let missing = json!({"id": Uuid::new_v4()});
+    let (status, _) = get(&env.app, &uri(&missing, "")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = approve(&env, &missing, &json!("a".repeat(64))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post(&env.app, &uri(&missing, "resume"), &json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

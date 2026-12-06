@@ -3,8 +3,9 @@
 //! Garde-fous en place dès T02 (SECURITY.md) : jeton local comparé en temps constant,
 //! refus des origines navigateur non autorisées, limite de taille, `Content-Type` JSON obligatoire,
 //! validation JSON Schema puis typage strict, erreurs sans écho du contenu reçu.
-//! Les opérations métier répondent `501 not_implemented` jusqu'aux tâches T03 et suivantes.
+//! Annulation, export et suppression de campagne répondent `501 not_implemented` jusqu'à T06-T14.
 
+mod campaigns;
 mod error;
 mod projects;
 mod validation;
@@ -13,16 +14,15 @@ use std::{fmt, sync::Arc};
 
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::BytesRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::Response,
     routing::{get, post},
 };
 use qmp_contracts::{
     MAX_API_BODY_BYTES,
-    api::{CreateCampaignRequest, ErrorCode, Health},
+    api::{ErrorCode, Health},
 };
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -87,10 +87,14 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
             "/v1/projects/{id}/documents",
             post(projects::submit_documents),
         )
-        .route("/v1/campaigns", post(create_campaign))
-        .route("/v1/campaigns/{id}", get(campaign_op).delete(campaign_op))
-        .route("/v1/campaigns/{id}/approve", post(campaign_op))
-        .route("/v1/campaigns/{id}/resume", post(campaign_op))
+        .route("/v1/campaigns", post(campaigns::create))
+        .route(
+            "/v1/campaigns/{id}",
+            get(campaigns::get).delete(campaign_op),
+        )
+        .route("/v1/campaigns/{id}/plan", post(campaigns::revise))
+        .route("/v1/campaigns/{id}/approve", post(campaigns::approve))
+        .route("/v1/campaigns/{id}/resume", post(campaigns::resume))
         .route("/v1/campaigns/{id}/cancel", post(campaign_op))
         .route("/v1/campaigns/{id}/export", get(campaign_op))
         .fallback(|| async {
@@ -166,13 +170,6 @@ fn not_implemented(task: &str) -> Failure {
     )
 }
 
-async fn create_campaign(headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> Failure {
-    match validation::parse::<CreateCampaignRequest>("create-campaign-request", &headers, body) {
-        Ok(_) => not_implemented("T05"),
-        Err(failure) => failure,
-    }
-}
-
 async fn campaign_op(Path(id): Path<String>) -> Failure {
     if Uuid::parse_str(&id).is_err() {
         return Failure::new(
@@ -181,5 +178,5 @@ async fn campaign_op(Path(id): Path<String>) -> Failure {
             "campagne inconnue",
         );
     }
-    not_implemented("T03-T14")
+    not_implemented("T06-T14")
 }

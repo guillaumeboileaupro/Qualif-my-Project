@@ -100,7 +100,7 @@ impl RepoSlug {
 }
 
 /// Référence d'image Docker épinglée par digest : `nom@sha256:<64 hex>`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ImageDigest(String);
 

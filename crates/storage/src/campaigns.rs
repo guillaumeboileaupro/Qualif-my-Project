@@ -1,6 +1,6 @@
 //! Projets, versions (SHA figé) et campagnes ; transitions d'état persistées selon le domaine.
 
-use qmp_contracts::api::{Campaign, CampaignId, CampaignScope, ProjectId, ProjectSource};
+use qmp_contracts::api::{CampaignId, CampaignScope, ProjectId, ProjectSource};
 use qmp_domain::{CampaignState, CommitSha};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
@@ -10,6 +10,17 @@ use crate::{Storage, StorageError, now};
 /// Identifiant interne d'une version (projet + SHA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct VersionId(pub(crate) i64);
+
+/// Campagne telle que persistée (le plan se lit avec [`Storage::campaign_plan`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignRecord {
+    pub id: CampaignId,
+    pub project_id: ProjectId,
+    pub commit_sha: CommitSha,
+    pub version: VersionId,
+    pub scope: CampaignScope,
+    pub state: CampaignState,
+}
 
 fn corrupted(what: &str) -> impl FnOnce(serde_json::Error) -> StorageError + '_ {
     move |e| StorageError::Corrupted(format!("{what} : {e}"))
@@ -164,13 +175,13 @@ impl Storage {
         })
     }
 
-    /// Lit une campagne sous sa forme publique (contrats v1).
+    /// Lit une campagne.
     ///
     /// # Errors
     /// [`StorageError::NotFound`] si elle est inconnue.
-    pub async fn campaign(&self, id: CampaignId) -> Result<Campaign, StorageError> {
+    pub async fn campaign(&self, id: CampaignId) -> Result<CampaignRecord, StorageError> {
         let row = sqlx::query(
-            "SELECT v.project_id, v.commit_sha, c.scope_json, c.state
+            "SELECT v.project_id, v.commit_sha, c.scope_json, c.state, v.id
              FROM campaigns c JOIN versions v ON v.id = c.version_id WHERE c.id = ?",
         )
         .bind(id.0.to_string())
@@ -181,8 +192,9 @@ impl Storage {
         let sha: String = row.try_get(1)?;
         let scope: String = row.try_get(2)?;
         let state: String = row.try_get(3)?;
-        Ok(Campaign {
+        Ok(CampaignRecord {
             id,
+            version: VersionId(row.try_get(4)?),
             project_id: ProjectId(
                 Uuid::parse_str(&project).map_err(|e| StorageError::Corrupted(e.to_string()))?,
             ),

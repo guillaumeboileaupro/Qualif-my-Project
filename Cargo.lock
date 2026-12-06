@@ -1201,6 +1201,10 @@ dependencies = [
 [[package]]
 name = "qmp-adapters"
 version = "0.0.1"
+dependencies = [
+ "qmp-contracts",
+ "qmp-domain",
+]
 
 [[package]]
 name = "qmp-ai"
@@ -1215,6 +1219,7 @@ dependencies = [
  "jsonschema",
  "qmp-contracts",
  "qmp-domain",
+ "qmp-engine",
  "qmp-gateway",
  "qmp-storage",
  "serde",
@@ -1262,6 +1267,14 @@ dependencies = [
 [[package]]
 name = "qmp-engine"
 version = "0.0.1"
+dependencies = [
+ "qmp-adapters",
+ "qmp-contracts",
+ "qmp-domain",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
 
 [[package]]
 name = "qmp-gateway"

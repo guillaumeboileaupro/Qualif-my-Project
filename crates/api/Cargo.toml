@@ -10,6 +10,7 @@ qmp-contracts.workspace = true
 qmp-domain.workspace = true
 qmp-gateway.workspace = true
 qmp-storage.workspace = true
+qmp-engine.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 sha2.workspace = true
 axum.workspace = true

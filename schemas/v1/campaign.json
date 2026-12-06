@@ -2,15 +2,25 @@
   "$id": "https://qualif-my-project.local/schemas/v1/campaign.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Campaign",
-  "description": "État public d'une campagne.",
+  "description": "État public d'une campagne, avec son plan.",
   "type": "object",
   "properties": {
+    "approval": {
+      "$ref": "#/$defs/Approval"
+    },
     "commit_sha": {
       "$ref": "#/$defs/CommitSha"
     },
     "id": {
       "type": "string",
       "format": "uuid"
+    },
+    "plan": {
+      "$ref": "#/$defs/CampaignPlan"
+    },
+    "plan_sha256": {
+      "description": "SHA-256 du plan sérialisé : à renvoyer pour l'approuver.",
+      "$ref": "#/$defs/ArtifactRef"
     },
     "project_id": {
       "type": "string",
@@ -29,9 +39,82 @@
     "project_id",
     "commit_sha",
     "scope",
-    "state"
+    "state",
+    "plan",
+    "plan_sha256",
+    "approval"
   ],
   "$defs": {
+    "AiPolicy": {
+      "description": "Usage de l'IA dans la campagne. Désactivée par défaut.",
+      "type": "object",
+      "properties": {
+        "cloud_data": {
+          "description": "Des données du dépôt partent vers un fournisseur cloud (F15 : consentement explicite).",
+          "type": "boolean"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiProvider"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "providers",
+        "cloud_data"
+      ]
+    },
+    "AiProvider": {
+      "description": "Fournisseur IA facultatif (F08). Claude Code et Codex reçoivent des données : ce sont des\nfournisseurs cloud. Ollama est local.",
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "ollama"
+      ]
+    },
+    "Approval": {
+      "description": "État d'approbation du plan courant.",
+      "type": "object",
+      "properties": {
+        "approved_plan_sha256": {
+          "description": "Empreinte du dernier plan approuvé.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "description": "Le plan courant doit être approuvé avant toute exécution.",
+          "type": "boolean"
+        },
+        "widened": {
+          "description": "Permissions élargies par rapport au plan approuvé.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "widened"
+      ]
+    },
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "Axis": {
       "description": "Axe de qualification (F05, F06).",
       "type": "string",
@@ -50,8 +133,85 @@
       "minItems": 1,
       "uniqueItems": true
     },
+    "CampaignPlan": {
+      "description": "Plan d'une campagne, présenté à l'utilisateur pour une approbation unique.",
+      "type": "object",
+      "properties": {
+        "ai": {
+          "$ref": "#/$defs/AiPolicy"
+        },
+        "axes": {
+          "description": "Axes retenus.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Axis"
+          },
+          "uniqueItems": true
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/CommitSha"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DetectedComponent"
+          }
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedControl"
+          }
+        },
+        "downloads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DownloadSource"
+          },
+          "uniqueItems": true
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedImage"
+          }
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkPolicy"
+        },
+        "resources": {
+          "$ref": "#/$defs/ResourceBudget"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedTool"
+          }
+        },
+        "unverified": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnverifiedTechnology"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "commit_sha",
+        "axes",
+        "components",
+        "unverified",
+        "controls",
+        "tools",
+        "images",
+        "downloads",
+        "network",
+        "resources",
+        "ai"
+      ]
+    },
     "CampaignScope": {
-      "description": "Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).",
+      "description": "Périmètre d'une campagne (F04) : automatique (tous les contrôles applicables), ou axes choisis\n(au moins un), éventuellement restreints à certains composants détectés.",
       "oneOf": [
         {
           "description": "Variante struct (et non unitaire) pour que `deny_unknown_fields` refuse un `axes` parasite.",
@@ -72,6 +232,19 @@
           "properties": {
             "axes": {
               "$ref": "#/$defs/AxisSet"
+            },
+            "components": {
+              "description": "Racines des composants retenus ; absent : tous les composants détectés.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/ComponentRoot"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "uniqueItems": true
             },
             "mode": {
               "type": "string",
@@ -106,6 +279,392 @@
       "maxLength": 64,
       "minLength": 40,
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ComponentRoot": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(\\.|(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*)$"
+    },
+    "DetectedComponent": {
+      "description": "Composant détecté : un manifeste d'un écosystème pris en charge et l'arborescence sous sa racine.",
+      "type": "object",
+      "properties": {
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Framework"
+          }
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "lockfiles": {
+          "description": "Fichiers de verrouillage. Absents : les versions des dépendances ne sont pas figées.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativeDocPath"
+          }
+        },
+        "manifests": {
+          "description": "Manifestes trouvés à la racine du composant (`pyproject.toml`, `package.json`...).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativeDocPath"
+          }
+        },
+        "root": {
+          "$ref": "#/$defs/ComponentRoot"
+        },
+        "selected": {
+          "description": "Retenu par le périmètre de la campagne.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "language",
+        "manifests",
+        "lockfiles",
+        "frameworks",
+        "selected"
+      ]
+    },
+    "DownloadSource": {
+      "description": "Source de téléchargement autorisée pendant la préparation (jamais pendant les tests).",
+      "oneOf": [
+        {
+          "description": "Paquets Python (pypi.org, files.pythonhosted.org).",
+          "type": "string",
+          "const": "pypi"
+        },
+        {
+          "description": "Base d'avis de sécurité interrogée par `pip-audit` (`PyPI` JSON API).",
+          "type": "string",
+          "const": "pypi_advisories"
+        },
+        {
+          "description": "Paquets npm (registry.npmjs.org), y compris l'audit npm.",
+          "type": "string",
+          "const": "npm"
+        },
+        {
+          "description": "Crates Rust (index.crates.io, static.crates.io).",
+          "type": "string",
+          "const": "crates_io"
+        },
+        {
+          "description": "Base `RustSec` (github.com/rustsec/advisory-db).",
+          "type": "string",
+          "const": "rustsec_advisories"
+        }
+      ]
+    },
+    "Framework": {
+      "description": "Framework repéré par un fichier caractéristique (information, sans effet sur les contrôles).",
+      "type": "string",
+      "enum": [
+        "django",
+        "nextjs",
+        "nuxt",
+        "vite",
+        "angular",
+        "sveltekit",
+        "tauri"
+      ]
+    },
+    "ImageDigest": {
+      "type": "string",
+      "maxLength": 327,
+      "minLength": 73,
+      "pattern": "^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$"
+    },
+    "Language": {
+      "description": "Langage ou écosystème reconnu par la détection. Le registre d'adaptateurs décide lesquels\nsont pris en charge en V1 (Python, JavaScript, TypeScript, Rust) ; les autres sont signalés\nnon vérifiés.",
+      "type": "string",
+      "enum": [
+        "python",
+        "javascript",
+        "typescript",
+        "rust",
+        "go",
+        "jvm",
+        "ruby",
+        "php",
+        "dotnet",
+        "c_cpp",
+        "swift",
+        "elixir",
+        "dart"
+      ]
+    },
+    "NetworkPolicy": {
+      "description": "Accès réseau.",
+      "type": "object",
+      "properties": {
+        "preparation": {
+          "description": "Réseau pendant la préparation, limité aux sources de téléchargement du plan.",
+          "type": "boolean"
+        },
+        "tests": {
+          "description": "Réseau pendant l'exécution des contrôles : toujours coupé en V1.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preparation",
+        "tests"
+      ]
+    },
+    "NotVerifiedReason": {
+      "description": "Raison d'un contrôle prévu non vérifié.",
+      "oneOf": [
+        {
+          "description": "Aucun outil déterministe enregistré pour cet axe et ce langage.",
+          "type": "string",
+          "const": "no_registered_tool"
+        }
+      ]
+    },
+    "Permission": {
+      "description": "Permission dont l'élargissement exige une nouvelle approbation.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "tools",
+            "images",
+            "downloads",
+            "network",
+            "resources",
+            "ai_providers",
+            "cloud_data"
+          ]
+        },
+        {
+          "description": "Composants ou axes nouveaux : plus de code exécuté.",
+          "type": "string",
+          "const": "scope"
+        }
+      ]
+    },
+    "PlannedControl": {
+      "description": "Contrôle prévu pour un composant et un axe.",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/Axis"
+        },
+        "component": {
+          "$ref": "#/$defs/ComponentRoot"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotVerifiedReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/PlannedStatus"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tool"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "component",
+        "axis",
+        "status"
+      ]
+    },
+    "PlannedImage": {
+      "description": "Image de conteneur prévue.",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "Référence épinglée `nom@sha256:...` ; absente tant que le runner ne l'a pas figée (T06) :\nl'image ne peut alors pas être utilisée.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImageDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "reference": {
+          "description": "Référence de l'image, sans étiquette.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "reference"
+      ]
+    },
+    "PlannedStatus": {
+      "description": "Statut prévu d'un contrôle.",
+      "oneOf": [
+        {
+          "description": "S'exécutera après approbation.",
+          "type": "string",
+          "const": "planned"
+        },
+        {
+          "description": "Ne s'exécutera pas : le résultat sera « non vérifié ».",
+          "type": "string",
+          "const": "not_verified"
+        }
+      ]
+    },
+    "PlannedTool": {
+      "description": "Outil prévu, avec sa version.",
+      "type": "object",
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/Tool"
+        },
+        "version": {
+          "description": "Version exacte ; absente tant que l'adaptateur ne l'a pas figée (T07-T09) : l'outil ne\npeut alors pas s'exécuter.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tool"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "ResourceBudget": {
+      "description": "Budget de ressources de la campagne (F05 : fini).",
+      "type": "object",
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 16,
+          "minimum": 1
+        },
+        "disk_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 262144,
+          "minimum": 256
+        },
+        "memory_mib": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 65536,
+          "minimum": 256
+        },
+        "wall_clock_minutes": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 1440,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_mib",
+        "wall_clock_minutes"
+      ]
+    },
+    "Tool": {
+      "description": "Outil du registre d'adaptateurs.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pytest",
+            "pip_audit",
+            "bandit",
+            "npm_audit",
+            "cargo_test",
+            "cargo_audit"
+          ]
+        },
+        {
+          "description": "Scripts de test existants du `package.json`.",
+          "type": "string",
+          "const": "npm_test"
+        }
+      ]
+    },
+    "UnverifiedReason": {
+      "description": "Raison pour laquelle une technologie est signalée non vérifiée.",
+      "oneOf": [
+        {
+          "description": "Aucun adaptateur V1 pour ce langage.",
+          "type": "string",
+          "const": "unsupported_language"
+        },
+        {
+          "description": "Sources d'un langage pris en charge, hors de tout composant (aucun manifeste).",
+          "type": "string",
+          "const": "no_manifest"
+        }
+      ]
+    },
+    "UnverifiedTechnology": {
+      "description": "Technologie signalée non vérifiée : aucun contrôle ne s'exécute pour elle.",
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "description": "Au plus [`MAX_EVIDENCE`] chemins, triés.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativeDocPath"
+          }
+        },
+        "file_count": {
+          "description": "Nombre total de fichiers concernés.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnverifiedReason"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "reason",
+        "evidence",
+        "file_count"
+      ]
     }
   }
 }

@@ -10,6 +10,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::{
+    gateway::ArtifactRef,
+    plan::{AiProvider, CampaignPlan, ComponentRoot, Permission, ResourceBudget},
+};
+
 /// Nombre maximal de documents par requête d'ingestion.
 pub const MAX_DOCUMENTS: usize = 200;
 /// Taille maximale du contenu d'un document (caractères).
@@ -121,7 +126,8 @@ pub struct SubmitDocumentsRequest {
     pub documents: Vec<SubmittedDocument>,
 }
 
-/// Périmètre d'une campagne (F04) : automatique, ou axes choisis (au moins un).
+/// Périmètre d'une campagne (F04) : automatique (tous les contrôles applicables), ou axes choisis
+/// (au moins un), éventuellement restreints à certains composants détectés.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CampaignScope {
@@ -129,6 +135,10 @@ pub enum CampaignScope {
     Automatic {},
     Custom {
         axes: AxisSet,
+        /// Racines des composants retenus ; absent : tous les composants détectés.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1, max = 100))]
+        components: Option<BTreeSet<ComponentRoot>>,
     },
 }
 
@@ -173,6 +183,18 @@ impl JsonSchema for AxisSet {
     }
 }
 
+/// Usage de l'IA demandé pour une campagne (F08, F15). Désactivée par défaut.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiRequest {
+    #[schemars(length(max = 3))]
+    pub providers: BTreeSet<AiProvider>,
+    /// Consentement explicite à l'envoi de données du dépôt à un fournisseur cloud ; obligatoire
+    /// pour Claude Code ou Codex.
+    #[serde(default)]
+    pub cloud_data_consent: bool,
+}
+
 /// `POST /v1/campaigns` : prépare un plan ; rien ne s'exécute avant approbation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -180,9 +202,48 @@ pub struct CreateCampaignRequest {
     pub project_id: ProjectId,
     pub commit_sha: CommitSha,
     pub scope: CampaignScope,
+    #[serde(default)]
+    pub ai: AiRequest,
+    /// Budget ; absent : budget par défaut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourceBudget>,
 }
 
-/// État public d'une campagne.
+/// `POST /v1/campaigns/{id}/plan` : révise le périmètre, l'IA ou le budget d'une campagne en
+/// attente d'approbation ou en pause. Une révision qui élargit les permissions exige une nouvelle
+/// approbation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevisePlanRequest {
+    pub scope: CampaignScope,
+    #[serde(default)]
+    pub ai: AiRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourceBudget>,
+}
+
+/// `POST /v1/campaigns/{id}/approve` : approuve exactement le plan présenté.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveCampaignRequest {
+    /// Empreinte `plan_sha256` du plan lu par l'utilisateur.
+    pub plan_sha256: ArtifactRef,
+}
+
+/// État d'approbation du plan courant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    /// Empreinte du dernier plan approuvé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_plan_sha256: Option<ArtifactRef>,
+    /// Le plan courant doit être approuvé avant toute exécution.
+    pub required: bool,
+    /// Permissions élargies par rapport au plan approuvé.
+    pub widened: Vec<Permission>,
+}
+
+/// État public d'une campagne, avec son plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Campaign {
@@ -191,6 +252,10 @@ pub struct Campaign {
     pub commit_sha: CommitSha,
     pub scope: CampaignScope,
     pub state: CampaignState,
+    pub plan: CampaignPlan,
+    /// SHA-256 du plan sérialisé : à renvoyer pour l'approuver.
+    pub plan_sha256: ArtifactRef,
+    pub approval: Approval,
 }
 
 /// Sort d'un document reçu.
@@ -250,6 +315,12 @@ pub enum ErrorCode {
     DocumentMismatch,
     /// Modification refusée d'une ressource figée (document validé par l'utilisateur).
     Conflict,
+    /// Opération impossible dans l'état actuel de la campagne.
+    InvalidState,
+    /// Le plan a changé depuis sa lecture : le relire avant de l'approuver.
+    PlanMismatch,
+    /// Le plan courant n'est pas couvert par l'approbation : nouvelle approbation requise.
+    ApprovalRequired,
     Internal,
 }
 
