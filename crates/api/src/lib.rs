@@ -6,6 +6,7 @@
 //! Les opérations métier répondent `501 not_implemented` jusqu'aux tâches T03 et suivantes.
 
 mod error;
+mod projects;
 mod validation;
 
 use std::{fmt, sync::Arc};
@@ -21,9 +22,7 @@ use axum::{
 };
 use qmp_contracts::{
     MAX_API_BODY_BYTES,
-    api::{
-        CreateCampaignRequest, ErrorCode, Health, RegisterProjectRequest, SubmitDocumentsRequest,
-    },
+    api::{CreateCampaignRequest, ErrorCode, Health},
 };
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -64,18 +63,30 @@ pub struct ApiConfig {
     /// Origines navigateur autorisées (ex. `http://127.0.0.1:8787` pour le dashboard).
     /// Une requête sans en-tête `Origin` (CLI, skill) n'est pas concernée.
     pub allowed_origins: Vec<HeaderValue>,
+    /// Socket Unix de la passerelle hôte (`qmp-gateway`).
+    pub gateway_socket: std::path::PathBuf,
+}
+
+/// État partagé des requêtes.
+#[derive(Debug)]
+pub struct AppState {
+    pub config: ApiConfig,
+    pub storage: Arc<qmp_storage::Storage>,
 }
 
 /// Construit le routeur de l'API.
 ///
 /// # Errors
 /// Un schéma publié ne compile pas : l'API refuse de démarrer plutôt que de répondre 500.
-pub fn router(config: ApiConfig) -> Result<Router, String> {
+pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<Router, String> {
     validation::ensure_ready()?;
-    let config = Arc::new(config);
+    let state = Arc::new(AppState { config, storage });
     let protected = Router::new()
-        .route("/v1/projects", post(register_project))
-        .route("/v1/projects/{id}/documents", post(submit_documents))
+        .route("/v1/projects", post(projects::register_project))
+        .route(
+            "/v1/projects/{id}/documents",
+            post(projects::submit_documents),
+        )
         .route("/v1/campaigns", post(create_campaign))
         .route("/v1/campaigns/{id}", get(campaign_op).delete(campaign_op))
         .route("/v1/campaigns/{id}/approve", post(campaign_op))
@@ -89,15 +100,13 @@ pub fn router(config: ApiConfig) -> Result<Router, String> {
                 "ressource inconnue",
             )
         })
-        .layer(middleware::from_fn_with_state(
-            config.clone(),
-            require_token,
-        ));
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(state.clone(), require_token));
 
     Ok(Router::new()
         .route("/v1/health", get(health))
         .merge(protected)
-        .layer(middleware::from_fn_with_state(config, check_origin))
+        .layer(middleware::from_fn_with_state(state, check_origin))
         .layer(DefaultBodyLimit::max(MAX_API_BODY_BYTES)))
 }
 
@@ -109,12 +118,12 @@ fn bearer_token(value: &[u8]) -> Option<&[u8]> {
 }
 
 async fn check_origin(
-    State(config): State<Arc<ApiConfig>>,
+    State(state): State<Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Result<Response, Failure> {
     match request.headers().get(header::ORIGIN) {
-        Some(origin) if !config.allowed_origins.contains(origin) => Err(Failure::new(
+        Some(origin) if !state.config.allowed_origins.contains(origin) => Err(Failure::new(
             StatusCode::FORBIDDEN,
             ErrorCode::ForbiddenOrigin,
             "origine non autorisee",
@@ -124,7 +133,7 @@ async fn check_origin(
 }
 
 async fn require_token(
-    State(config): State<Arc<ApiConfig>>,
+    State(state): State<Arc<AppState>>,
     request: Request,
     next: Next,
 ) -> Result<Response, Failure> {
@@ -133,7 +142,7 @@ async fn require_token(
         .get(header::AUTHORIZATION)
         .and_then(|v| bearer_token(v.as_bytes()));
     match presented {
-        Some(token) if config.token.matches(token) => Ok(next.run(request).await),
+        Some(token) if state.config.token.matches(token) => Ok(next.run(request).await),
         _ => Err(Failure::new(
             StatusCode::UNAUTHORIZED,
             ErrorCode::Unauthorized,
@@ -155,27 +164,6 @@ fn not_implemented(task: &str) -> Failure {
         ErrorCode::NotImplemented,
         &format!("operation prevue en {task}"),
     )
-}
-
-async fn register_project(headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> Failure {
-    match validation::parse::<RegisterProjectRequest>("register-project-request", &headers, body) {
-        Ok(_) => not_implemented("T04"),
-        Err(failure) => failure,
-    }
-}
-
-async fn submit_documents(
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Failure {
-    if Uuid::parse_str(&id).is_err() {
-        return Failure::new(StatusCode::NOT_FOUND, ErrorCode::NotFound, "projet inconnu");
-    }
-    match validation::parse::<SubmitDocumentsRequest>("submit-documents-request", &headers, body) {
-        Ok(_) => not_implemented("T04"),
-        Err(failure) => failure,
-    }
 }
 
 async fn create_campaign(headers: HeaderMap, body: Result<Bytes, BytesRejection>) -> Failure {

@@ -7,6 +7,11 @@ publish.workspace = true
 
 [dependencies]
 qmp-contracts.workspace = true
+qmp-domain.workspace = true
+qmp-gateway.workspace = true
+qmp-storage.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+sha2.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,7 +22,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tempfile.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
 

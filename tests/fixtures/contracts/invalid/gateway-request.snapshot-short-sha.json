@@ -1,0 +1,1 @@
+{"protocol_version":1,"operation":{"op":"git_snapshot","source":{"kind":"github","repo":"a/b"},"commit_sha":"460bbbb"}}

@@ -9,7 +9,7 @@ use crate::{Storage, StorageError, now};
 
 /// Identifiant interne d'une version (projet + SHA).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VersionId(i64);
+pub struct VersionId(pub(crate) i64);
 
 fn corrupted(what: &str) -> impl FnOnce(serde_json::Error) -> StorageError + '_ {
     move |e| StorageError::Corrupted(format!("{what} : {e}"))

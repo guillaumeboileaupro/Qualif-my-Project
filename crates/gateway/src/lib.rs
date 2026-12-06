@@ -1,11 +1,57 @@
-//! Passerelle hôte `qmp-gateway` (décision D2). T02 : décodage strict des requêtes.
-//! Le serveur sur socket Unix et l'exécution des opérations arrivent avec T04, T06 et T11.
+//! Passerelle hôte `qmp-gateway` (décision D2).
 //!
-//! Ordre des contrôles : taille, JSON, schéma (bornes incluses), types Rust, version.
+//! - Décodage strict des requêtes : taille, JSON, schéma (bornes incluses), types Rust, version.
+//! - Opérations Git typées ([`git`], T04) ; conteneurs (T06) et CLI IA (T11) répondent `unsupported`.
+//! - Transport : socket Unix, une requête JSON par connexion ([`server`], [`client`]).
+
+pub mod client;
+pub mod git;
+mod process;
+pub mod server;
 
 use std::sync::LazyLock;
 
-use qmp_contracts::gateway::{GATEWAY_PROTOCOL_VERSION, GatewayRequest, MAX_GATEWAY_MESSAGE_BYTES};
+use qmp_contracts::gateway::{
+    GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayRequest, GatewayResponse,
+    GatewayResult, MAX_GATEWAY_MESSAGE_BYTES,
+};
+
+use crate::git::GitOps;
+
+/// Exécute une requête décodée.
+#[must_use]
+pub fn handle(ops: &GitOps, request: &GatewayRequest) -> GatewayResponse {
+    let result = match &request.operation {
+        GatewayOperation::GitResolve { source, git_ref } => {
+            ops.resolve(source, git_ref)
+                .map(|(commit_sha, github_id)| GatewayResult::GitResolved {
+                    commit_sha,
+                    github_id,
+                })
+        }
+        GatewayOperation::GitSnapshot { source, commit_sha } => ops
+            .snapshot(source, commit_sha)
+            .map(|manifest| GatewayResult::GitSnapshot { manifest }),
+        GatewayOperation::RunnerStart { .. }
+        | GatewayOperation::RunnerKill { .. }
+        | GatewayOperation::AiInvoke { .. } => {
+            return GatewayResponse::error(
+                GatewayErrorCode::Unsupported,
+                "operation non disponible dans cette version",
+            );
+        }
+    };
+    match result {
+        Ok(result) => GatewayResponse::ok(result),
+        Err(error) => {
+            if let git::GitError::Internal(detail) = &error {
+                // Diagnostic local de la passerelle ; jamais renvoyé au client.
+                eprintln!("qmp-gateway: erreur interne : {detail}");
+            }
+            GatewayResponse::error(error.code(), &error.to_string())
+        }
+    }
+}
 
 /// Refus d'une requête. Les messages ne reprennent jamais le contenu reçu.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]

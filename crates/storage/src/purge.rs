@@ -152,21 +152,7 @@ impl Storage {
             .await?;
         apply_transition(&mut tx, campaign, CampaignState::Purged).await?;
 
-        let mut removed = Vec::new();
-        for sha in candidates {
-            let deleted = sqlx::query(
-                "DELETE FROM artifacts WHERE sha256 = ?1
-                 AND NOT EXISTS (SELECT 1 FROM checkpoint_evidence WHERE sha256 = ?1)
-                 AND NOT EXISTS (SELECT 1 FROM exports WHERE manifest_sha256 = ?1)
-                 AND NOT EXISTS (SELECT 1 FROM artifact_owners WHERE sha256 = ?1)",
-            )
-            .bind(&sha)
-            .execute(&mut *tx)
-            .await?;
-            if deleted.rows_affected() == 1 {
-                removed.push(artifact_ref(sha)?);
-            }
-        }
+        let removed = crate::collect_unreferenced(&mut tx, candidates).await?;
         tx.commit().await?;
 
         // Après validation seulement : une interruption ici laisse des fichiers orphelins, supprimés

@@ -10,6 +10,7 @@ mod artifacts;
 mod campaigns;
 mod checkpoints;
 mod error;
+mod projects;
 mod purge;
 
 use std::{
@@ -31,6 +32,7 @@ pub use artifacts::ArtifactStore;
 pub use campaigns::VersionId;
 pub use checkpoints::{Replay, StepDecision, StepStatus};
 pub use error::StorageError;
+pub use projects::{NewDocument, ProjectRecord};
 pub use purge::{PurgeOptions, PurgeReport};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -121,6 +123,23 @@ impl Storage {
         if matches!(state, CampaignState::Exported | CampaignState::Purged) {
             return Err(StorageError::CampaignClosed(state));
         }
+        let digest = self.write_artifact(&mut tx, content).await?;
+        sqlx::query("INSERT INTO artifact_owners (campaign_id, sha256) VALUES (?, ?) ON CONFLICT DO NOTHING")
+            .bind(campaign.0.to_string())
+            .bind(digest.as_str())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(digest)
+    }
+
+    /// Écrit le fichier et sa ligne `artifacts` dans la transaction donnée. L'appelant tient
+    /// `artifact_lock`.
+    async fn write_artifact(
+        &self,
+        tx: &mut Transaction<'static, Sqlite>,
+        content: impl std::io::Read,
+    ) -> Result<ArtifactRef, StorageError> {
         let (digest, size) = self.artifacts.write(content)?;
         let size = i64::try_from(size).map_err(|_| StorageError::Corrupted("taille".to_owned()))?;
         sqlx::query(
@@ -129,14 +148,8 @@ impl Storage {
         .bind(digest.as_str())
         .bind(size)
         .bind(now())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-        sqlx::query("INSERT INTO artifact_owners (campaign_id, sha256) VALUES (?, ?) ON CONFLICT DO NOTHING")
-            .bind(campaign.0.to_string())
-            .bind(digest.as_str())
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
         Ok(digest)
     }
 
@@ -175,4 +188,30 @@ fn now() -> i64 {
 
 fn artifact_ref(value: String) -> Result<ArtifactRef, StorageError> {
     ArtifactRef::try_from(value).map_err(|e| StorageError::Corrupted(e.to_string()))
+}
+
+/// Supprime les lignes d'artefacts candidates que plus rien ne référence et les renvoie ; les
+/// fichiers sont à supprimer par l'appelant après validation, sous `artifact_lock`.
+async fn collect_unreferenced(
+    tx: &mut Transaction<'static, Sqlite>,
+    candidates: impl IntoIterator<Item = String>,
+) -> Result<Vec<ArtifactRef>, StorageError> {
+    let mut removed = Vec::new();
+    for sha in candidates {
+        let deleted = sqlx::query(
+            "DELETE FROM artifacts WHERE sha256 = ?1
+             AND NOT EXISTS (SELECT 1 FROM checkpoint_evidence WHERE sha256 = ?1)
+             AND NOT EXISTS (SELECT 1 FROM exports WHERE manifest_sha256 = ?1)
+             AND NOT EXISTS (SELECT 1 FROM artifact_owners WHERE sha256 = ?1)
+             AND NOT EXISTS (SELECT 1 FROM documents WHERE sha256 = ?1)
+             AND NOT EXISTS (SELECT 1 FROM version_snapshots WHERE manifest_sha256 = ?1)",
+        )
+        .bind(&sha)
+        .execute(&mut **tx)
+        .await?;
+        if deleted.rows_affected() == 1 {
+            removed.push(artifact_ref(sha)?);
+        }
+    }
+    Ok(removed)
 }

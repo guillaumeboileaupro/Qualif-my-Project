@@ -1,0 +1,120 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/submit-documents-response.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SubmitDocumentsResponse",
+  "description": "Réponse de `POST /v1/projects/{id}/documents`.",
+  "type": "object",
+  "properties": {
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DocumentReceipt"
+      }
+    },
+    "missing_kinds": {
+      "description": "Natures attendues (spécification, architecture, AGENTS, README) encore absentes pour ce\nSHA : le référentiel est partiel (F02).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DocumentKind"
+      }
+    },
+    "requires_validation": {
+      "description": "Au moins un document reçu pour ce SHA est `inferred` : le référentiel proposé doit être\nvalidé par l'utilisateur avant de servir d'exigence.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "commit_sha",
+    "documents",
+    "missing_kinds",
+    "requires_validation"
+  ],
+  "$defs": {
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "DocumentKind": {
+      "description": "Nature d'un document transmis.",
+      "type": "string",
+      "enum": [
+        "specification",
+        "agents",
+        "architecture",
+        "readme",
+        "build_test",
+        "security",
+        "other"
+      ]
+    },
+    "DocumentReceipt": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "status": {
+          "$ref": "#/$defs/ReceiptStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "status",
+        "provenance"
+      ]
+    },
+    "Provenance": {
+      "description": "Provenance d'un document (F02).",
+      "oneOf": [
+        {
+          "description": "Document présent dans le dépôt.",
+          "type": "string",
+          "const": "documented"
+        },
+        {
+          "description": "Document reconstruit (par un skill ou une IA), non approuvé.",
+          "type": "string",
+          "const": "inferred"
+        },
+        {
+          "description": "Document approuvé par l'utilisateur dans Qualif-my-Project.",
+          "type": "string",
+          "const": "validated"
+        }
+      ]
+    },
+    "ReceiptStatus": {
+      "description": "Sort d'un document reçu.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "created",
+            "replaced"
+          ]
+        },
+        {
+          "description": "Même contenu et même provenance déjà reçus : requête rejouée sans effet.",
+          "type": "string",
+          "const": "unchanged"
+        }
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    }
+  }
+}

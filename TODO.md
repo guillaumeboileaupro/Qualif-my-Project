@@ -2,8 +2,8 @@
 
 - [ ] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
 - [x] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git. Fusionnée (#5, CI verte, auto-revue Claude sans revue indépendante). Reste au propriétaire : protection de branche `main`, non activée au 2026-12-02.
-- [ ] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge. En revue (`feat/t03-storage`). Fait : crate `storage`, migration initiale, artefacts SHA-256, checkpoints rejouables, export vérifié et purge. Reste à la charge de T14 : la confirmation utilisateur avant purge. Reste à la charge de T04 et T10 : les tables documents et verdicts.
-- [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill.
+- [x] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge. Fusionnée (#6, CI verte, constats de la revue Codex corrigés ; aucune revue humaine indépendante).
+- [ ] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill. En revue (`feat/t04-import-ingestion`). Fait : opérations Git typées de la passerelle (socket Unix), instantané en lecture seule avec manifeste SHA-256, enregistrement idempotent, ingestion avec vérification de provenance, référentiel partiel signalé, SKILL.md aligné. Non vérifié : un vrai dépôt GitHub privé (testé avec un dépôt nu servi en `file://`) et `gh` réel pour l'identifiant numérique.
 - [ ] T05 - Détection déterministe multi-langage, plan et approbation unique.
 - [ ] T06 - Isolation Docker, réseau, ressources, versions, nettoyage et tests négatifs.
 - [ ] T07 - Adaptateur Python et fixture de qualification.

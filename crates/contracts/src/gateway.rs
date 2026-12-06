@@ -3,16 +3,18 @@
 //! Opérations fermées et typées : aucun champ ne transporte une commande, un argument shell,
 //! une option Docker ou un chemin hôte arbitraire. L'argv est construit par la passerelle.
 
-use qmp_domain::{CommitSha, GitRef, ImageDigest, InvalidValue, RepoSlug};
+use qmp_domain::{CommitSha, GitRef, ImageDigest, InvalidValue, RelativeDocPath};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::api::CampaignId;
+use crate::api::{CampaignId, ProjectSource};
 
 /// Version du protocole acceptée par la passerelle.
 pub const GATEWAY_PROTOCOL_VERSION: u32 = 1;
 /// Taille maximale d'un message (octets).
 pub const MAX_GATEWAY_MESSAGE_BYTES: usize = 64 * 1024;
+/// Taille maximale d'une réponse (octets) : un manifeste d'instantané peut être volumineux.
+pub const MAX_GATEWAY_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Enveloppe d'une requête.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -133,11 +135,16 @@ pub enum AiProvider {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GatewayOperation {
     /// Résout une référence en SHA exact (et l'identifiant numérique GitHub si disponible).
-    GitResolve { repo: RepoSlug, git_ref: GitRef },
-    /// Extrait l'instantané d'un SHA (`git archive`) dans l'espace de la campagne.
+    /// Dépôt GitHub : miroir nu local mis à jour avec les identifiants de l'hôte. Dépôt local :
+    /// chemin canonique obligatoirement sous une racine autorisée par la passerelle.
+    GitResolve {
+        source: ProjectSource,
+        git_ref: GitRef,
+    },
+    /// Instantané en lecture seule d'un SHA, rangé par la passerelle sous sa racine
+    /// d'instantanés ; renvoie le manifeste (empreinte de chaque fichier).
     GitSnapshot {
-        campaign_id: CampaignId,
-        repo: RepoSlug,
+        source: ProjectSource,
         commit_sha: CommitSha,
     },
     /// Lance une étape en conteneur durci, hors réseau ; durcissement non paramétrable.
@@ -156,4 +163,134 @@ pub enum GatewayOperation {
         prompt: ArtifactRef,
         output_schema: ArtifactRef,
     },
+}
+
+/// Fichier d'un instantané.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotFile {
+    pub path: RelativeDocPath,
+    pub executable: bool,
+    pub size: u64,
+    /// SHA-256 du contenu exact.
+    pub sha256: ArtifactRef,
+    /// Identifiant de l'objet Git (blob), pour la traçabilité vers le dépôt.
+    pub git_oid: GitObjectId,
+}
+
+/// Identifiant d'objet Git : 40 (SHA-1) ou 64 (SHA-256) hexadécimaux minuscules.
+pub type GitObjectId = CommitSha;
+
+/// Raison de l'exclusion d'une entrée de l'arbre Git.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectReason {
+    /// Lien symbolique : jamais matérialisé (SECURITY.md).
+    Symlink,
+    /// Sous-module : hors de l'instantané.
+    Submodule,
+    /// Chemin dangereux ou non représentable (`..`, `.git`, antislash, contrôle).
+    UnsafePath,
+    UnsupportedMode,
+}
+
+/// Entrée exclue. Le chemin est rapporté tel quel (tronqué), à titre informatif seulement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RejectedEntry {
+    #[schemars(length(max = 1024))]
+    pub path: String,
+    pub reason: RejectReason,
+}
+
+/// Manifeste d'un instantané : la preuve de provenance (F01, T04.03).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotManifest {
+    pub commit_sha: CommitSha,
+    pub files: Vec<SnapshotFile>,
+    pub rejected: Vec<RejectedEntry>,
+}
+
+impl SnapshotManifest {
+    /// Fichier d'un chemin donné.
+    #[must_use]
+    pub fn file(&self, path: &RelativeDocPath) -> Option<&SnapshotFile> {
+        self.files.iter().find(|f| f.path == *path)
+    }
+}
+
+/// Résultat d'une opération réussie.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GatewayResult {
+    GitResolved {
+        commit_sha: CommitSha,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github_id: Option<u64>,
+    },
+    GitSnapshot {
+        manifest: SnapshotManifest,
+    },
+}
+
+/// Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni
+/// sortie brute de Git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayErrorCode {
+    InvalidRequest,
+    PathNotAllowed,
+    RepoUnavailable,
+    RefNotFound,
+    SnapshotTooLarge,
+    Timeout,
+    Unsupported,
+    Internal,
+}
+
+/// Issue d'une requête.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GatewayOutcome {
+    Ok {
+        result: GatewayResult,
+    },
+    Error {
+        code: GatewayErrorCode,
+        #[schemars(length(max = 512))]
+        message: String,
+    },
+}
+
+/// Enveloppe d'une réponse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GatewayResponse {
+    #[schemars(range(min = 1, max = 1))]
+    pub protocol_version: u32,
+    pub outcome: GatewayOutcome,
+}
+
+impl GatewayResponse {
+    #[must_use]
+    pub const fn ok(result: GatewayResult) -> Self {
+        Self {
+            protocol_version: GATEWAY_PROTOCOL_VERSION,
+            outcome: GatewayOutcome::Ok { result },
+        }
+    }
+
+    #[must_use]
+    pub fn error(code: GatewayErrorCode, message: &str) -> Self {
+        Self {
+            protocol_version: GATEWAY_PROTOCOL_VERSION,
+            outcome: GatewayOutcome::Error {
+                code,
+                message: message.chars().take(512).collect(),
+            },
+        }
+    }
 }

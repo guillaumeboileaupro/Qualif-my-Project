@@ -45,7 +45,7 @@
       "description": "Opérations autorisées.",
       "oneOf": [
         {
-          "description": "Résout une référence en SHA exact (et l'identifiant numérique GitHub si disponible).",
+          "description": "Résout une référence en SHA exact (et l'identifiant numérique GitHub si disponible).\nDépôt GitHub : miroir nu local mis à jour avec les identifiants de l'hôte. Dépôt local :\nchemin canonique obligatoirement sous une racine autorisée par la passerelle.",
           "type": "object",
           "properties": {
             "git_ref": {
@@ -55,25 +55,21 @@
               "type": "string",
               "const": "git_resolve"
             },
-            "repo": {
-              "$ref": "#/$defs/RepoSlug"
+            "source": {
+              "$ref": "#/$defs/ProjectSource"
             }
           },
           "additionalProperties": false,
           "required": [
             "op",
-            "repo",
+            "source",
             "git_ref"
           ]
         },
         {
-          "description": "Extrait l'instantané d'un SHA (`git archive`) dans l'espace de la campagne.",
+          "description": "Instantané en lecture seule d'un SHA, rangé par la passerelle sous sa racine\nd'instantanés ; renvoie le manifeste (empreinte de chaque fichier).",
           "type": "object",
           "properties": {
-            "campaign_id": {
-              "type": "string",
-              "format": "uuid"
-            },
             "commit_sha": {
               "$ref": "#/$defs/CommitSha"
             },
@@ -81,15 +77,14 @@
               "type": "string",
               "const": "git_snapshot"
             },
-            "repo": {
-              "$ref": "#/$defs/RepoSlug"
+            "source": {
+              "$ref": "#/$defs/ProjectSource"
             }
           },
           "additionalProperties": false,
           "required": [
             "op",
-            "campaign_id",
-            "repo",
+            "source",
             "commit_sha"
           ]
         },
@@ -187,6 +182,53 @@
       "maxLength": 327,
       "minLength": 73,
       "pattern": "^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$"
+    },
+    "LocalRepoPath": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 2,
+      "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
+    },
+    "ProjectSource": {
+      "description": "Origine du dépôt à qualifier (F01).",
+      "oneOf": [
+        {
+          "description": "Dépôt GitHub `owner/repo`, résolu par la passerelle hôte avec les identifiants de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "github"
+            },
+            "repo": {
+              "$ref": "#/$defs/RepoSlug"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "repo"
+          ]
+        },
+        {
+          "description": "Dépôt local. Le chemin est vérifié par la passerelle contre les racines autorisées de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            },
+            "path": {
+              "$ref": "#/$defs/LocalRepoPath"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        }
+      ]
     },
     "RepoSlug": {
       "type": "string",

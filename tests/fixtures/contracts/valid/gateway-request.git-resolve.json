@@ -1,1 +1,1 @@
-{"protocol_version":1,"operation":{"op":"git_resolve","repo":"a/b","git_ref":"main"}}
+{"protocol_version":1,"operation":{"op":"git_resolve","source":{"kind":"github","repo":"a/b"},"git_ref":"main"}}

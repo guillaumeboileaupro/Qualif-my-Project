@@ -46,8 +46,16 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
         ("api-error", schema_for::<api::ApiError>("api-error")),
         ("health", schema_for::<api::Health>("health")),
         (
+            "submit-documents-response",
+            schema_for::<api::SubmitDocumentsResponse>("submit-documents-response"),
+        ),
+        (
             "gateway-request",
             schema_for::<gateway::GatewayRequest>("gateway-request"),
+        ),
+        (
+            "gateway-response",
+            schema_for::<gateway::GatewayResponse>("gateway-response"),
         ),
     ]
 }

@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "git_ref": {
-      "description": "Référence à figer en SHA lors de la création d'une campagne.",
+      "description": "Référence résolue en SHA exact à l'enregistrement (F01).",
       "$ref": "#/$defs/GitRef"
     },
     "source": {

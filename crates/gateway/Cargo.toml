@@ -7,9 +7,16 @@ publish.workspace = true
 
 [dependencies]
 qmp-contracts.workspace = true
+qmp-domain.workspace = true
 serde_json.workspace = true
 jsonschema.workspace = true
 thiserror.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

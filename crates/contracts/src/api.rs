@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use qmp_domain::{
-    Axis, CampaignState, CommitSha, DocumentKind, GitRef, InvalidValue, RelativeDocPath, RepoSlug,
-    SubmittedProvenance,
+    Axis, CampaignState, CommitSha, DocumentKind, GitRef, InvalidValue, Provenance,
+    RelativeDocPath, RepoSlug, SubmittedProvenance,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,13 @@ impl TryFrom<String> for LocalRepoPath {
     }
 }
 
+impl LocalRepoPath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl From<LocalRepoPath> for String {
     fn from(value: LocalRepoPath) -> Self {
         value.0
@@ -74,7 +81,7 @@ impl From<LocalRepoPath> for String {
 #[serde(deny_unknown_fields)]
 pub struct RegisterProjectRequest {
     pub source: ProjectSource,
-    /// Référence à figer en SHA lors de la création d'une campagne.
+    /// Référence résolue en SHA exact à l'enregistrement (F01).
     pub git_ref: GitRef,
 }
 
@@ -85,6 +92,9 @@ pub struct Project {
     pub id: ProjectId,
     pub source: ProjectSource,
     pub git_ref: GitRef,
+    /// SHA figé pour `git_ref` lors de ce dernier enregistrement ; l'instantané correspondant
+    /// existe. Un déplacement ultérieur de la ref ne le modifie pas.
+    pub commit_sha: CommitSha,
     /// Identifiant numérique GitHub, si résolu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_id: Option<u64>,
@@ -183,6 +193,38 @@ pub struct Campaign {
     pub state: CampaignState,
 }
 
+/// Sort d'un document reçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptStatus {
+    Created,
+    /// Même contenu et même provenance déjà reçus : requête rejouée sans effet.
+    Unchanged,
+    Replaced,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentReceipt {
+    pub path: RelativeDocPath,
+    pub status: ReceiptStatus,
+    pub provenance: Provenance,
+}
+
+/// Réponse de `POST /v1/projects/{id}/documents`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitDocumentsResponse {
+    pub commit_sha: CommitSha,
+    pub documents: Vec<DocumentReceipt>,
+    /// Natures attendues (spécification, architecture, AGENTS, README) encore absentes pour ce
+    /// SHA : le référentiel est partiel (F02).
+    pub missing_kinds: Vec<DocumentKind>,
+    /// Au moins un document reçu pour ce SHA est `inferred` : le référentiel proposé doit être
+    /// validé par l'utilisateur avant de servir d'exigence.
+    pub requires_validation: bool,
+}
+
 /// Codes d'erreur stables de l'API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -196,6 +238,18 @@ pub enum ErrorCode {
     InvalidValue,
     NotFound,
     NotImplemented,
+    /// Passerelle hôte injoignable : erreur temporaire, la requête peut être rejouée.
+    GatewayUnavailable,
+    /// Dossier local hors des racines autorisées.
+    PathNotAllowed,
+    /// Dépôt introuvable ou inaccessible avec les identifiants de l'hôte.
+    RepoUnavailable,
+    RefNotFound,
+    SnapshotTooLarge,
+    /// Document déclaré `documented` absent de l'instantané ou différent de celui-ci.
+    DocumentMismatch,
+    /// Modification refusée d'une ressource figée (document validé par l'utilisateur).
+    Conflict,
     Internal,
 }
 

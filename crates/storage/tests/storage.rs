@@ -36,14 +36,15 @@ async fn open(dir: &Path) -> Storage {
 /// Projet, version et campagne amenée à `running`.
 async fn running_campaign(storage: &Storage) -> CampaignId {
     let project = ProjectId(Uuid::new_v4());
+    // Une source n'est enregistrée qu'une fois : un dépôt distinct par campagne de test.
     let source = ProjectSource::Github {
-        repo: RepoSlug::try_from("owner/repo".to_owned()).unwrap_or_else(|e| panic!("{e}")),
+        repo: RepoSlug::try_from(format!("owner/r-{}", project.0.simple()))
+            .unwrap_or_else(|e| panic!("{e}")),
     };
-    // Un même projet peut déjà exister : on n'ignore que ce cas.
-    match storage.insert_project(project, &source).await {
-        Ok(()) | Err(StorageError::AlreadyExists(_)) => {}
-        Err(e) => panic!("{e}"),
-    }
+    storage
+        .insert_project(project, &source)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     let sha = CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}"));
     let version = storage
         .ensure_version(project, &sha)
@@ -134,7 +135,7 @@ async fn open_applies_migrations_once_and_reopens() {
             .fetch_all(&mut conn)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied, vec![1]);
+    assert_eq!(applied, vec![1, 2]);
     let mode = fs::metadata(dir.path())
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions()
@@ -737,4 +738,252 @@ async fn concurrent_purge_never_deletes_a_freshly_written_artifact() {
         );
         done_step(&storage, writer, "lint", std::slice::from_ref(&written)).await;
     }
+}
+
+// --- T04 : projets, instantanés, documents ---
+
+fn github_source(slug: &str) -> ProjectSource {
+    ProjectSource::Github {
+        repo: RepoSlug::try_from(slug.to_owned()).unwrap_or_else(|e| panic!("{e}")),
+    }
+}
+
+fn doc_path(p: &str) -> qmp_domain::RelativeDocPath {
+    qmp_domain::RelativeDocPath::try_from(p.to_owned()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[tokio::test]
+async fn registering_the_same_source_twice_returns_the_same_project() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let source = github_source("owner/app");
+    let main = qmp_domain::GitRef::try_from("main".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let dev = qmp_domain::GitRef::try_from("dev".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (id, created) = storage
+        .register_project(&source, &main, Some(42))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(created);
+    let (again, created) = storage
+        .register_project(&source, &dev, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!created);
+    assert_eq!(again, id);
+    let record = storage
+        .project(id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("projet"));
+    assert_eq!(record.git_ref, Some(dev));
+    assert_eq!(
+        record.github_id,
+        Some(42),
+        "identifiant inconnu : l'ancien est garde"
+    );
+    assert_eq!(record.source, source);
+}
+
+#[tokio::test]
+async fn documents_are_idempotent_replaceable_and_validated_ones_are_frozen() {
+    use qmp_contracts::api::ReceiptStatus;
+    use qmp_domain::{DocumentKind, Provenance};
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let main = qmp_domain::GitRef::try_from("main".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (project, _) = storage
+        .register_project(&github_source("owner/docs"), &main, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sha = CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let version = storage
+        .ensure_version(project, &sha)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let manifest = storage
+        .attach_snapshot(version, b"{\"manifeste\":1}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        storage.version_snapshot(project, &sha).await.ok(),
+        Some(Some((version, manifest.clone())))
+    );
+    // Un second manifeste différent n'écrase pas le premier et ne laisse pas d'orphelin.
+    assert_eq!(
+        storage.attach_snapshot(version, b"autre").await.ok(),
+        Some(manifest)
+    );
+
+    let spec = doc_path("SPEC.md");
+    let put = |content: &'static [u8], provenance| {
+        let storage = &storage;
+        let spec = spec.clone();
+        async move {
+            storage
+                .put_document(
+                    version,
+                    &spec,
+                    DocumentKind::Specification,
+                    provenance,
+                    content,
+                )
+                .await
+        }
+    };
+    assert_eq!(
+        put(b"v1", Provenance::Inferred).await.ok(),
+        Some(ReceiptStatus::Created)
+    );
+    assert_eq!(
+        put(b"v1", Provenance::Inferred).await.ok(),
+        Some(ReceiptStatus::Unchanged)
+    );
+    assert_eq!(
+        put(b"v2", Provenance::Inferred).await.ok(),
+        Some(ReceiptStatus::Replaced)
+    );
+    // Validé par l'utilisateur : le skill ne peut plus le remplacer.
+    assert_eq!(
+        put(b"v2", Provenance::Validated).await.ok(),
+        Some(ReceiptStatus::Replaced)
+    );
+    assert!(matches!(
+        put(b"v3", Provenance::Inferred).await,
+        Err(StorageError::AlreadyExists(_))
+    ));
+    assert_eq!(
+        storage.document_summary(version).await.ok(),
+        Some(vec![(DocumentKind::Specification, Provenance::Validated)])
+    );
+    storage.close().await;
+    // Seuls le manifeste et la version courante du document restent stockés.
+    let mut conn = raw_connection(dir.path()).await;
+    let artifacts: i64 = sqlx::query_scalar("SELECT count(*) FROM artifacts")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(artifacts, 2);
+}
+
+#[tokio::test]
+async fn a_document_batch_is_all_or_nothing() {
+    use qmp_contracts::api::ReceiptStatus;
+    use qmp_domain::{DocumentKind, Provenance};
+    use qmp_storage::NewDocument;
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let main = qmp_domain::GitRef::try_from("main".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (project, _) = storage
+        .register_project(&github_source("owner/batch"), &main, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sha = CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let version = storage
+        .ensure_version(project, &sha)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let spec = doc_path("SPEC.md");
+    let readme = doc_path("README.md");
+    let doc = |path, provenance, content| NewDocument {
+        path,
+        kind: DocumentKind::Specification,
+        provenance,
+        content,
+    };
+    assert_eq!(
+        storage
+            .put_documents(version, &[doc(&spec, Provenance::Validated, b"valide")])
+            .await
+            .ok(),
+        Some(vec![ReceiptStatus::Created])
+    );
+    // Un document nouveau puis la modification d'un document validé : le lot entier est refusé.
+    let refused = storage
+        .put_documents(
+            version,
+            &[
+                doc(&readme, Provenance::Inferred, b"neuf"),
+                doc(&spec, Provenance::Inferred, b"autre"),
+            ],
+        )
+        .await;
+    assert!(matches!(refused, Err(StorageError::AlreadyExists(_))));
+    assert_eq!(
+        storage.document_summary(version).await.ok(),
+        Some(vec![(DocumentKind::Specification, Provenance::Validated)])
+    );
+    // Un lot valide est accepté en entier, statut par document.
+    assert_eq!(
+        storage
+            .put_documents(
+                version,
+                &[
+                    doc(&readme, Provenance::Inferred, b"neuf"),
+                    doc(&spec, Provenance::Validated, b"valide"),
+                ],
+            )
+            .await
+            .ok(),
+        Some(vec![ReceiptStatus::Created, ReceiptStatus::Unchanged])
+    );
+    storage.close().await;
+    let mut conn = raw_connection(dir.path()).await;
+    let documents: i64 = sqlx::query_scalar("SELECT count(*) FROM documents")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(documents, 2);
+}
+
+#[tokio::test]
+async fn purge_keeps_artifacts_still_referenced_by_documents_or_snapshots() {
+    use qmp_domain::{DocumentKind, Provenance};
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let main = qmp_domain::GitRef::try_from("main".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (project, _) = storage
+        .register_project(&github_source("owner/shared"), &main, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sha = CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let version = storage
+        .ensure_version(project, &sha)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage
+        .put_document(
+            version,
+            &doc_path("SPEC.md"),
+            DocumentKind::Specification,
+            Provenance::Documented,
+            b"commun",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let snapshot = storage
+        .attach_snapshot(version, b"manifeste partage")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Une campagne produit les mêmes contenus comme preuves, puis est purgée.
+    let campaign = running_campaign(&storage).await;
+    let shared = put(&storage, campaign, b"commun").await;
+    let same_as_snapshot = put(&storage, campaign, b"manifeste partage").await;
+    assert_eq!(same_as_snapshot, snapshot);
+    done_step(&storage, campaign, "s", &[shared.clone(), snapshot.clone()]).await;
+    storage
+        .transition_campaign(campaign, CampaignState::Completed)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let manifest = put(&storage, campaign, b"export").await;
+    storage
+        .record_verified_export(campaign, &manifest)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = storage
+        .purge_campaign(campaign, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.removed_artifacts, vec![manifest]);
+    assert!(storage.artifacts().verify(&shared).is_ok());
+    assert!(storage.artifacts().verify(&snapshot).is_ok());
 }
