@@ -15,13 +15,23 @@ const DASHBOARD: &str = "http://127.0.0.1:8787";
 const SHA: &str = "460bbbb847ee2fdaa06fdfce7432c12e6a270383";
 const PROJECT: &str = "0b6f4a8e-3c1d-4f6a-9b2e-7d5c8a1f2e3b";
 
-fn app() -> Router {
+/// Application avec stockage jetable ; aucune passerelle à l'écoute (socket absent).
+async fn app() -> (Router, tempfile::TempDir) {
+    let dir = tempfile::TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = qmp_storage::Storage::open(&dir.path().join("data"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     let token = ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}"));
-    router(ApiConfig {
-        token,
-        allowed_origins: vec![HeaderValue::from_static(DASHBOARD)],
-    })
-    .unwrap_or_else(|e| panic!("{e}"))
+    let router = router(
+        ApiConfig {
+            token,
+            allowed_origins: vec![HeaderValue::from_static(DASHBOARD)],
+            gateway_socket: dir.path().join("absent.sock"),
+        },
+        std::sync::Arc::new(storage),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    (router, dir)
 }
 
 struct Call<'a> {
@@ -67,7 +77,8 @@ impl<'a> Call<'a> {
         let request = req
             .body(Body::from(self.body))
             .unwrap_or_else(|e| panic!("{e}"));
-        let response = app().oneshot(request).await.unwrap_or_else(|e| match e {});
+        let (app, _dir) = app().await;
+        let response = app.oneshot(request).await.unwrap_or_else(|e| match e {});
         let status = response.status();
         let bytes = response
             .into_body()
@@ -123,9 +134,9 @@ async fn missing_or_wrong_token_is_rejected() {
 #[tokio::test]
 async fn bearer_scheme_is_case_insensitive_other_schemes_are_rejected() {
     for (scheme, expected) in [
-        ("Bearer", StatusCode::NOT_IMPLEMENTED),
-        ("bearer", StatusCode::NOT_IMPLEMENTED),
-        ("BEARER", StatusCode::NOT_IMPLEMENTED),
+        ("Bearer", StatusCode::SERVICE_UNAVAILABLE),
+        ("bearer", StatusCode::SERVICE_UNAVAILABLE),
+        ("BEARER", StatusCode::SERVICE_UNAVAILABLE),
         ("Basic", StatusCode::UNAUTHORIZED),
         ("Bearer:", StatusCode::UNAUTHORIZED),
     ] {
@@ -178,8 +189,9 @@ async fn valid_request_reaches_handler() {
         .json(&register_body("main"))
         .send()
         .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_api_error(&body, "not_implemented");
+    // Le gestionnaire est atteint : sans passerelle à l'écoute, erreur temporaire explicite.
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_api_error(&body, "gateway_unavailable");
 }
 
 #[tokio::test]
@@ -192,7 +204,7 @@ async fn foreign_browser_origin_is_rejected_allowed_origin_passes() {
 
     let mut call = Call::new(Method::POST, "/v1/projects").json(&register_body("main"));
     call.origin = Some(DASHBOARD);
-    assert_eq!(call.send().await.0, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(call.send().await.0, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -283,7 +295,8 @@ async fn skill_cannot_self_validate_documents() {
         .json(&doc("inferred"))
         .send()
         .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    // Schéma accepté, gestionnaire atteint : projet inconnu.
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

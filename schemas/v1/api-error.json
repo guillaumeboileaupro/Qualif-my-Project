@@ -27,18 +27,49 @@
   "$defs": {
     "ErrorCode": {
       "description": "Codes d'erreur stables de l'API.",
-      "type": "string",
-      "enum": [
-        "unauthorized",
-        "forbidden_origin",
-        "payload_too_large",
-        "unsupported_media_type",
-        "malformed_json",
-        "schema_violation",
-        "invalid_value",
-        "not_found",
-        "not_implemented",
-        "internal"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unauthorized",
+            "forbidden_origin",
+            "payload_too_large",
+            "unsupported_media_type",
+            "malformed_json",
+            "schema_violation",
+            "invalid_value",
+            "not_found",
+            "not_implemented",
+            "ref_not_found",
+            "snapshot_too_large",
+            "internal"
+          ]
+        },
+        {
+          "description": "Passerelle hôte injoignable : erreur temporaire, la requête peut être rejouée.",
+          "type": "string",
+          "const": "gateway_unavailable"
+        },
+        {
+          "description": "Dossier local hors des racines autorisées.",
+          "type": "string",
+          "const": "path_not_allowed"
+        },
+        {
+          "description": "Dépôt introuvable ou inaccessible avec les identifiants de l'hôte.",
+          "type": "string",
+          "const": "repo_unavailable"
+        },
+        {
+          "description": "Document déclaré `documented` absent de l'instantané ou différent de celui-ci.",
+          "type": "string",
+          "const": "document_mismatch"
+        },
+        {
+          "description": "Modification refusée d'une ressource figée (document validé par l'utilisateur).",
+          "type": "string",
+          "const": "conflict"
+        }
       ]
     }
   }

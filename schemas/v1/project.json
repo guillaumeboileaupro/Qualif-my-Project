@@ -5,6 +5,10 @@
   "description": "Projet enregistré.",
   "type": "object",
   "properties": {
+    "commit_sha": {
+      "description": "SHA figé pour `git_ref` lors de ce dernier enregistrement ; l'instantané correspondant\nexiste. Un déplacement ultérieur de la ref ne le modifie pas.",
+      "$ref": "#/$defs/CommitSha"
+    },
     "git_ref": {
       "$ref": "#/$defs/GitRef"
     },
@@ -29,9 +33,16 @@
   "required": [
     "id",
     "source",
-    "git_ref"
+    "git_ref",
+    "commit_sha"
   ],
   "$defs": {
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
     "GitRef": {
       "type": "string",
       "maxLength": 255,

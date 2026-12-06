@@ -27,7 +27,15 @@ cargo run -p qmp-cli -- schema check   # ou `schema export` après modification 
 cargo deny check                       # vulnérabilités, licences, sources
 ```
 
+Passerelle hôte (lancée par l'utilisateur, hors conteneur) :
+
+```sh
+install -d -m 700 ~/.local/state/qmp
+cargo run -p qmp-gateway -- --socket ~/.local/state/qmp/gateway.sock \
+  --data-dir ~/.local/share/qmp-gateway --local-root ~/src [--gh /usr/bin/gh]
+```
+
 La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
 
 ## Statut
-T02 fusionnée : workspace, contrats v1, garde-fous de l'API et CI. T03 en revue : stockage SQLite, artefacts, checkpoints et purge (voir [Architecture](ARCHITECTURE.md#données)). Aucun moteur de qualification implémenté. Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 et T03 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge. T04 en revue : passerelle Git, enregistrement des dépôts et ingestion documentaire. Aucun moteur de qualification implémenté. Suivre le plan ; aucun commit direct sur main ni push forcé.

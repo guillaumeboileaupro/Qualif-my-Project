@@ -1,0 +1,568 @@
+//! Opérations Git typées de la passerelle (T04.02 à T04.04, docs T01 §3-4).
+//!
+//! - Dépôt GitHub : miroir nu sous `mirrors/<owner>/<repo>.git`, mis à jour par `git fetch` avec les
+//!   identifiants de l'hôte (agent SSH, assistant `gh`). Dépôt local : chemin canonique
+//!   obligatoirement sous une racine autorisée, `.git` réel (pas de fichier `gitdir:`).
+//! - Résolution : `rev-parse --verify <ref>^{commit}` ; la ref est validée par `GitRef` (aucune
+//!   option possible).
+//! - Instantané : `ls-tree -r -z` puis `cat-file --batch`, qui lisent les objets bruts. `git archive`
+//!   est écarté : il applique les filtres d'attributs, que la configuration d'un dépôt local hostile
+//!   peut associer à des commandes. Liens symboliques, sous-modules et chemins dangereux sont exclus
+//!   et listés ; fichiers en lecture seule ; manifeste avec le SHA-256 de chaque fichier.
+
+use std::{
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use qmp_contracts::{
+    api::ProjectSource,
+    gateway::{
+        ArtifactRef, GatewayErrorCode, RejectReason, RejectedEntry, SnapshotFile, SnapshotManifest,
+    },
+};
+use qmp_domain::{CommitSha, GitRef, RelativeDocPath, RepoSlug};
+use sha2::{Digest, Sha256};
+
+use crate::process::{self, RunError, Running};
+
+/// Configuration des opérations Git.
+#[derive(Debug, Clone)]
+pub struct GitConfig {
+    /// Exécutable Git.
+    pub git: PathBuf,
+    /// Base des URL des dépôts GitHub (`https://github.com` ; `file://...` pour les tests).
+    pub github_base: String,
+    /// Racines sous lesquelles un dépôt local est accepté.
+    pub local_roots: Vec<PathBuf>,
+    /// Dossier de travail de la passerelle (miroirs et instantanés), créé en 0700.
+    pub data_dir: PathBuf,
+    /// `gh`, pour l'identifiant numérique GitHub ; absent : identifiant non résolu.
+    pub gh: Option<PathBuf>,
+    pub timeout: Duration,
+    pub max_files: usize,
+    pub max_total_bytes: u64,
+}
+
+impl GitConfig {
+    #[must_use]
+    pub fn new(data_dir: PathBuf, local_roots: Vec<PathBuf>) -> Self {
+        Self {
+            git: PathBuf::from("git"),
+            github_base: "https://github.com".to_owned(),
+            local_roots,
+            data_dir,
+            gh: None,
+            timeout: Duration::from_secs(600),
+            max_files: 100_000,
+            max_total_bytes: 2 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+/// Échec d'une opération Git. Les messages sont fixes : ni chemin hôte, ni sortie de Git.
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    #[error("dossier local hors des racines autorisees")]
+    PathNotAllowed,
+    #[error("depot introuvable ou inaccessible")]
+    RepoUnavailable,
+    #[error("reference introuvable")]
+    RefNotFound,
+    #[error("instantane trop volumineux")]
+    TooLarge,
+    #[error("delai depasse")]
+    Timeout,
+    #[error("erreur interne de la passerelle")]
+    Internal(String),
+}
+
+impl GitError {
+    #[must_use]
+    pub const fn code(&self) -> GatewayErrorCode {
+        match self {
+            Self::PathNotAllowed => GatewayErrorCode::PathNotAllowed,
+            Self::RepoUnavailable => GatewayErrorCode::RepoUnavailable,
+            Self::RefNotFound => GatewayErrorCode::RefNotFound,
+            Self::TooLarge => GatewayErrorCode::SnapshotTooLarge,
+            Self::Timeout => GatewayErrorCode::Timeout,
+            Self::Internal(_) => GatewayErrorCode::Internal,
+        }
+    }
+}
+
+impl From<std::io::Error> for GitError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Internal(e.to_string())
+    }
+}
+
+impl From<RunError> for GitError {
+    fn from(e: RunError) -> Self {
+        match e {
+            RunError::Timeout => Self::Timeout,
+            RunError::TooLarge => Self::TooLarge,
+            RunError::Spawn(e) | RunError::Io(e) => Self::Internal(e.to_string()),
+        }
+    }
+}
+
+/// Dépôt sur lequel lancer Git : `--git-dir` explicite, jamais de découverte vers les parents.
+struct Repo {
+    git_dir: PathBuf,
+}
+
+fn create_private_dir(path: &Path) -> Result<(), GitError> {
+    fs::create_dir_all(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// Rend un arbre à nouveau modifiable puis le supprime (instantané interrompu).
+fn remove_tree(path: &Path) -> Result<(), GitError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if meta.is_dir() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(path)? {
+            remove_tree(&entry?.path())?;
+        }
+        fs::remove_dir(path)?;
+    } else {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Valide un chemin de l'arbre Git : chemin relatif normalisé, sans composant `.git`.
+fn safe_path(raw: &[u8]) -> Option<RelativeDocPath> {
+    let s = std::str::from_utf8(raw).ok()?;
+    if s.split('/').any(|c| c.eq_ignore_ascii_case(".git")) {
+        return None;
+    }
+    RelativeDocPath::try_from(s.to_owned()).ok()
+}
+
+/// Opérations Git de la passerelle.
+#[derive(Debug)]
+pub struct GitOps {
+    cfg: GitConfig,
+    roots: Vec<PathBuf>,
+}
+
+impl GitOps {
+    /// Prépare les dossiers et supprime les instantanés interrompus.
+    ///
+    /// # Errors
+    /// Dossier de données non créable ou racine locale inexistante.
+    pub fn new(cfg: GitConfig) -> Result<Self, GitError> {
+        create_private_dir(&cfg.data_dir)?;
+        create_private_dir(&cfg.data_dir.join("mirrors"))?;
+        let snapshots = cfg.data_dir.join("snapshots");
+        create_private_dir(&snapshots)?;
+        for entry in fs::read_dir(&snapshots)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(".tmp-") {
+                remove_tree(&entry.path())?;
+            }
+        }
+        let roots = cfg
+            .local_roots
+            .iter()
+            .map(fs::canonicalize)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { cfg, roots })
+    }
+
+    /// Dossier d'instantané d'un SHA (contenu sous `tree/`, manifeste `manifest.json`).
+    #[must_use]
+    pub fn snapshot_dir(&self, sha: &CommitSha) -> PathBuf {
+        self.cfg.data_dir.join("snapshots").join(sha.as_str())
+    }
+
+    fn git(&self, repo: &Repo, args: &[&str]) -> std::process::Command {
+        let mut all: Vec<std::ffi::OsString> = vec![
+            "-c".into(),
+            "core.fsmonitor=false".into(),
+            "-c".into(),
+            "core.hooksPath=/dev/null".into(),
+            "-c".into(),
+            "protocol.ext.allow=never".into(),
+            "--git-dir".into(),
+            repo.git_dir.clone().into_os_string(),
+        ];
+        all.extend(args.iter().map(Into::into));
+        process::command(&self.cfg.git, all)
+    }
+
+    fn run_ok(&self, repo: &Repo, args: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
+        let (status, out) =
+            process::output(self.git(repo, args), self.cfg.timeout, 64 * 1024 * 1024)?;
+        Ok(status.success().then_some(out))
+    }
+
+    fn local_repo(&self, path: &str) -> Result<Repo, GitError> {
+        // Existence non révélée hors des racines : tout échec vaut refus.
+        let canonical = fs::canonicalize(path).map_err(|_| GitError::PathNotAllowed)?;
+        if !self.roots.iter().any(|root| canonical.starts_with(root)) {
+            return Err(GitError::PathNotAllowed);
+        }
+        let dot_git = canonical.join(".git");
+        match fs::symlink_metadata(&dot_git) {
+            Ok(meta) if meta.is_dir() => Ok(Repo { git_dir: dot_git }),
+            // Dépôt nu.
+            Err(_) if canonical.join("HEAD").is_file() && canonical.join("objects").is_dir() => {
+                Ok(Repo { git_dir: canonical })
+            }
+            // `.git` fichier (`gitdir:` vers un autre emplacement), lien, ou pas de dépôt : refusé.
+            _ => Err(GitError::RepoUnavailable),
+        }
+    }
+
+    fn mirror(&self, slug: &RepoSlug, fetch: bool) -> Result<Repo, GitError> {
+        let (owner, name) = slug
+            .as_str()
+            .split_once('/')
+            .ok_or_else(|| GitError::Internal("slug".to_owned()))?;
+        let owner_dir = self.cfg.data_dir.join("mirrors").join(owner);
+        create_private_dir(&owner_dir)?;
+        let repo = Repo {
+            git_dir: owner_dir.join(format!("{name}.git")),
+        };
+        if !repo.git_dir.join("HEAD").is_file() {
+            let init = process::command(
+                &self.cfg.git,
+                [
+                    std::ffi::OsStr::new("init"),
+                    std::ffi::OsStr::new("--bare"),
+                    std::ffi::OsStr::new("--quiet"),
+                    repo.git_dir.as_os_str(),
+                ],
+            );
+            let (status, _) = process::output(init, self.cfg.timeout, 1024 * 1024)?;
+            if !status.success() {
+                return Err(GitError::Internal("init du miroir".to_owned()));
+            }
+        }
+        if fetch {
+            let url = format!("{}/{}/{}.git", self.cfg.github_base, owner, name);
+            let fetched = self.run_ok(
+                &repo,
+                &[
+                    "fetch",
+                    "--quiet",
+                    "--prune",
+                    "--no-tags",
+                    &url,
+                    "+refs/heads/*:refs/heads/*",
+                    "+refs/tags/*:refs/tags/*",
+                ],
+            )?;
+            if fetched.is_none() {
+                return Err(GitError::RepoUnavailable);
+            }
+        }
+        Ok(repo)
+    }
+
+    fn repo(&self, source: &ProjectSource, fetch: bool) -> Result<Repo, GitError> {
+        match source {
+            ProjectSource::Github { repo } => self.mirror(repo, fetch),
+            ProjectSource::Local { path } => self.local_repo(path.as_str()),
+        }
+    }
+
+    fn rev_parse(&self, repo: &Repo, rev: &str) -> Result<Option<CommitSha>, GitError> {
+        if rev.starts_with('-') {
+            return Ok(None);
+        }
+        let target = format!("{rev}^{{commit}}");
+        Ok(self
+            .run_ok(repo, &["rev-parse", "--verify", "--quiet", &target])?
+            .and_then(|out| String::from_utf8(out).ok())
+            .and_then(|s| CommitSha::try_from(s.trim().to_owned()).ok()))
+    }
+
+    /// Résout une ref en SHA exact, et l'identifiant numérique GitHub si `gh` est configuré.
+    ///
+    /// # Errors
+    /// Voir [`GitError`].
+    pub fn resolve(
+        &self,
+        source: &ProjectSource,
+        git_ref: &GitRef,
+    ) -> Result<(CommitSha, Option<u64>), GitError> {
+        let repo = self.repo(source, true)?;
+        let sha = self
+            .rev_parse(&repo, git_ref.as_str())?
+            .ok_or(GitError::RefNotFound)?;
+        let github_id = match source {
+            ProjectSource::Github { repo } => self.github_id(repo),
+            ProjectSource::Local { .. } => None,
+        };
+        Ok((sha, github_id))
+    }
+
+    /// Identifiant numérique via `gh api` (décision D7). Facultatif : tout échec donne `None`.
+    fn github_id(&self, slug: &RepoSlug) -> Option<u64> {
+        let gh = self.cfg.gh.as_ref()?;
+        let endpoint = format!("repos/{}", slug.as_str());
+        let cmd = process::command(gh, ["api", endpoint.as_str(), "--jq", ".id"]);
+        let (status, out) = process::output(cmd, Duration::from_secs(30), 1024).ok()?;
+        if !status.success() {
+            return None;
+        }
+        String::from_utf8(out).ok()?.trim().parse().ok()
+    }
+
+    /// Instantané en lecture seule d'un SHA ; idempotent (un instantané existant est réutilisé).
+    ///
+    /// # Errors
+    /// Voir [`GitError`]. Aucun instantané partiel ne subsiste en cas d'échec.
+    pub fn snapshot(
+        &self,
+        source: &ProjectSource,
+        sha: &CommitSha,
+    ) -> Result<SnapshotManifest, GitError> {
+        let final_dir = self.snapshot_dir(sha);
+        let manifest_path = final_dir.join("manifest.json");
+        if manifest_path.is_file() {
+            let manifest: SnapshotManifest = serde_json::from_slice(&fs::read(&manifest_path)?)
+                .map_err(|e| GitError::Internal(e.to_string()))?;
+            if manifest.commit_sha == *sha {
+                return Ok(manifest);
+            }
+            return Err(GitError::Internal("manifeste incoherent".to_owned()));
+        }
+        let mut repo = self.repo(source, false)?;
+        if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
+            // SHA absent du miroir : une mise à jour peut l'apporter.
+            if matches!(source, ProjectSource::Github { .. }) {
+                repo = self.repo(source, true)?;
+            }
+            if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
+                return Err(GitError::RefNotFound);
+            }
+        }
+        let tmp = self
+            .cfg
+            .data_dir
+            .join("snapshots")
+            .join(format!(".tmp-{}", uuid::Uuid::new_v4()));
+        let result = self.write_snapshot(&repo, sha, &tmp);
+        match result {
+            Ok(manifest) => {
+                fs::rename(&tmp, &final_dir)?;
+                fs::set_permissions(&final_dir, fs::Permissions::from_mode(0o555))?;
+                Ok(manifest)
+            }
+            Err(e) => {
+                let _ = remove_tree(&tmp);
+                Err(e)
+            }
+        }
+    }
+
+    fn write_snapshot(
+        &self,
+        repo: &Repo,
+        sha: &CommitSha,
+        tmp: &Path,
+    ) -> Result<SnapshotManifest, GitError> {
+        create_private_dir(tmp)?;
+        let tree = tmp.join("tree");
+        create_private_dir(&tree)?;
+        let listing = self
+            .run_ok(repo, &["ls-tree", "-r", "-z", "--full-tree", sha.as_str()])?
+            .ok_or(GitError::RefNotFound)?;
+        let mut blobs: Vec<(RelativeDocPath, bool, String)> = Vec::new();
+        let mut rejected = Vec::new();
+        for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            let tab = entry
+                .iter()
+                .position(|b| *b == b'\t')
+                .ok_or_else(|| GitError::Internal("ls-tree".to_owned()))?;
+            let (meta, raw_path) = (&entry[..tab], &entry[tab + 1..]);
+            let meta = std::str::from_utf8(meta).map_err(|e| GitError::Internal(e.to_string()))?;
+            let mut parts = meta.split(' ');
+            let (mode, oid) = (parts.next().unwrap_or(""), parts.nth(1).unwrap_or(""));
+            let shown: String = String::from_utf8_lossy(raw_path)
+                .chars()
+                .take(1024)
+                .collect();
+            let reason = match mode {
+                "100644" | "100755" => None,
+                "120000" => Some(RejectReason::Symlink),
+                "160000" => Some(RejectReason::Submodule),
+                _ => Some(RejectReason::UnsupportedMode),
+            };
+            let path = safe_path(raw_path);
+            match (reason, path) {
+                (Some(reason), _) => rejected.push(RejectedEntry {
+                    path: shown,
+                    reason,
+                }),
+                (None, None) => rejected.push(RejectedEntry {
+                    path: shown,
+                    reason: RejectReason::UnsafePath,
+                }),
+                (None, Some(path)) => blobs.push((path, mode == "100755", oid.to_owned())),
+            }
+        }
+        if blobs.len() > self.cfg.max_files {
+            return Err(GitError::TooLarge);
+        }
+        let files = self.write_blobs(repo, &tree, &blobs)?;
+        let manifest = SnapshotManifest {
+            commit_sha: sha.clone(),
+            files,
+            rejected,
+        };
+        let json = serde_json::to_vec(&manifest).map_err(|e| GitError::Internal(e.to_string()))?;
+        write_new(&tmp.join("manifest.json"), &json, 0o444)?;
+        seal(&tree)?;
+        Ok(manifest)
+    }
+
+    /// Lit les blobs avec `cat-file --batch` (contenu brut, aucun filtre) et les écrit.
+    fn write_blobs(
+        &self,
+        repo: &Repo,
+        tree: &Path,
+        blobs: &[(RelativeDocPath, bool, String)],
+    ) -> Result<Vec<SnapshotFile>, GitError> {
+        let mut running = Running::spawn(
+            self.git(repo, &["cat-file", "--batch"]),
+            self.cfg.timeout,
+            true,
+        )?;
+        let mut stdin = running
+            .stdin
+            .take()
+            .ok_or_else(|| GitError::Internal("stdin".to_owned()))?;
+        let oids: Vec<String> = blobs.iter().map(|(_, _, oid)| oid.clone()).collect();
+        let writer = std::thread::spawn(move || -> std::io::Result<()> {
+            for oid in oids {
+                writeln!(stdin, "{oid}")?;
+            }
+            Ok(())
+        });
+        let result = self.read_blobs(&mut BufReader::new(&mut running.stdout), tree, blobs);
+        if result.is_err() {
+            running.kill();
+        }
+        let _ = writer.join();
+        let waited = running.wait();
+        let files = result?;
+        let (status, _) = waited?;
+        if !status.success() {
+            return Err(GitError::Internal("cat-file".to_owned()));
+        }
+        Ok(files)
+    }
+
+    fn read_blobs(
+        &self,
+        out: &mut impl BufRead,
+        tree: &Path,
+        blobs: &[(RelativeDocPath, bool, String)],
+    ) -> Result<Vec<SnapshotFile>, GitError> {
+        let mut files = Vec::with_capacity(blobs.len());
+        let mut total = 0_u64;
+        let mut header = String::new();
+        let mut buf = vec![0_u8; 64 * 1024];
+        for (path, executable, oid) in blobs {
+            header.clear();
+            out.read_line(&mut header)?;
+            let mut fields = header.trim_end().split(' ');
+            let (got, kind, size) = (fields.next(), fields.next(), fields.next());
+            if got != Some(oid.as_str()) || kind != Some("blob") {
+                return Err(GitError::Internal("objet inattendu".to_owned()));
+            }
+            let size: u64 = size
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| GitError::Internal("taille".to_owned()))?;
+            total += size;
+            if total > self.cfg.max_total_bytes {
+                return Err(GitError::TooLarge);
+            }
+            let dest = tree.join(path.as_str());
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&dest)?;
+            let mut hasher = Sha256::new();
+            let mut left = size;
+            while left > 0 {
+                let want = usize::try_from(left.min(buf.len() as u64)).unwrap_or(buf.len());
+                let n = out.read(&mut buf[..want])?;
+                if n == 0 {
+                    return Err(GitError::Internal("blob tronque".to_owned()));
+                }
+                hasher.update(&buf[..n]);
+                file.write_all(&buf[..n])?;
+                left -= n as u64;
+            }
+            let mut newline = [0_u8; 1];
+            out.read_exact(&mut newline)?;
+            file.sync_all()?;
+            drop(file);
+            fs::set_permissions(
+                &dest,
+                fs::Permissions::from_mode(if *executable { 0o555 } else { 0o444 }),
+            )?;
+            files.push(SnapshotFile {
+                path: path.clone(),
+                executable: *executable,
+                size,
+                sha256: ArtifactRef::try_from(to_hex(&hasher.finalize()))
+                    .map_err(|e| GitError::Internal(e.to_string()))?,
+                git_oid: CommitSha::try_from(oid.clone())
+                    .map_err(|e| GitError::Internal(e.to_string()))?,
+            });
+        }
+        Ok(files)
+    }
+}
+
+fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), GitError> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+/// Passe les dossiers de l'arbre en lecture seule (0555), des feuilles vers la racine.
+fn seal(dir: &Path) -> Result<(), GitError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            seal(&entry.path())?;
+        }
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555))?;
+    Ok(())
+}

@@ -1,0 +1,252 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/gateway-response.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatewayResponse",
+  "description": "Enveloppe d'une réponse.",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "$ref": "#/$defs/GatewayOutcome"
+    },
+    "protocol_version": {
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "outcome"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "GatewayErrorCode": {
+      "description": "Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni\nsortie brute de Git.",
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "path_not_allowed",
+        "repo_unavailable",
+        "ref_not_found",
+        "snapshot_too_large",
+        "timeout",
+        "unsupported",
+        "internal"
+      ]
+    },
+    "GatewayOutcome": {
+      "description": "Issue d'une requête.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/GatewayResult"
+            },
+            "status": {
+              "type": "string",
+              "const": "ok"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "result"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/GatewayErrorCode"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "status": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "GatewayResult": {
+      "description": "Résultat d'une opération réussie.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commit_sha": {
+              "$ref": "#/$defs/CommitSha"
+            },
+            "github_id": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "git_resolved"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "commit_sha"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "git_snapshot"
+            },
+            "manifest": {
+              "$ref": "#/$defs/SnapshotManifest"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "manifest"
+          ]
+        }
+      ]
+    },
+    "RejectReason": {
+      "description": "Raison de l'exclusion d'une entrée de l'arbre Git.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unsupported_mode"
+          ]
+        },
+        {
+          "description": "Lien symbolique : jamais matérialisé (SECURITY.md).",
+          "type": "string",
+          "const": "symlink"
+        },
+        {
+          "description": "Sous-module : hors de l'instantané.",
+          "type": "string",
+          "const": "submodule"
+        },
+        {
+          "description": "Chemin dangereux ou non représentable (`..`, `.git`, antislash, contrôle).",
+          "type": "string",
+          "const": "unsafe_path"
+        }
+      ]
+    },
+    "RejectedEntry": {
+      "description": "Entrée exclue. Le chemin est rapporté tel quel (tronqué), à titre informatif seulement.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "reason": {
+          "$ref": "#/$defs/RejectReason"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "reason"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "SnapshotFile": {
+      "description": "Fichier d'un instantané.",
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": "boolean"
+        },
+        "git_oid": {
+          "description": "Identifiant de l'objet Git (blob), pour la traçabilité vers le dépôt.",
+          "$ref": "#/$defs/CommitSha"
+        },
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        },
+        "sha256": {
+          "description": "SHA-256 du contenu exact.",
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "executable",
+        "size",
+        "sha256",
+        "git_oid"
+      ]
+    },
+    "SnapshotManifest": {
+      "description": "Manifeste d'un instantané : la preuve de provenance (F01, T04.03).",
+      "type": "object",
+      "properties": {
+        "commit_sha": {
+          "$ref": "#/$defs/CommitSha"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SnapshotFile"
+          }
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RejectedEntry"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "commit_sha",
+        "files",
+        "rejected"
+      ]
+    }
+  }
+}

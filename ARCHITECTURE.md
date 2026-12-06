@@ -66,6 +66,19 @@ Implémenté en T03 (`crates/storage`) :
 - **Propriété des artefacts** : chaque artefact est rattaché à la campagne qui l'a écrit, y compris les preuves remplacées par un rejeu et les artefacts jamais reliés à une étape. Une campagne exportée ou purgée n'accepte plus d'artefact.
 - **Purge** : uniquement à l'état `exported`, avec un manifeste d'export revérifié. Elle supprime tout ce que la campagne possède ou référence, sauf les artefacts encore possédés ou référencés par une autre campagne. Un résumé n'est gardé que sur demande. L'écriture d'artefacts et la purge sont sérialisées par un verrou. Les états `exported` et `purged` ne s'atteignent que par ces deux opérations. La confirmation utilisateur relève de l'API et de la CLI.
 
+Implémenté en T04 :
+- **Passerelle hôte (`qmp-gateway`)** : socket Unix 0600, dans un dossier 0700, une requête par connexion.
+  - Git est lancé par argv fixe, avec un environnement réduit (`PATH`, `HOME`, `SSH_AUTH_SOCK`), un délai borné, `core.fsmonitor` et les hooks désactivés.
+  - Dépôts GitHub : miroir nu mis à jour avec les identifiants de l'hôte. Dépôts locaux : chemin canonique sous une racine autorisée, `.git` réel, aucune découverte vers les dossiers parents.
+  - Résolution `rev-parse <ref>^{commit}`.
+  - L'instantané passe par `ls-tree` + `cat-file --batch`, et non `git archive`, qui appliquerait les filtres d'un dépôt hostile. Les fichiers sont en lecture seule. Liens symboliques, sous-modules et chemins `..` ou `.git` sont exclus et listés. Le manifeste donne le SHA-256 et l'identifiant Git de chaque fichier.
+- **Données** : la migration 0002 ajoute la ref et l'identifiant GitHub du projet (source unique), le manifeste d'instantané par version et les documents par version. Les documents et manifestes sont des artefacts que la purge d'une campagne conserve.
+- **Ingestion** :
+  - Un document `documented` doit correspondre octet pour octet à l'instantané.
+  - Une soumission est acceptée en entier ou refusée en entier, et la rejouer est sans effet.
+  - Un document validé par l'utilisateur est figé.
+  - La réponse signale les natures manquantes et la nécessité de valider un référentiel inféré.
+
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 

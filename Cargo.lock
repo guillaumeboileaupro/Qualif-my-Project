@@ -1214,9 +1214,14 @@ dependencies = [
  "http-body-util",
  "jsonschema",
  "qmp-contracts",
+ "qmp-domain",
+ "qmp-gateway",
+ "qmp-storage",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
+ "tempfile",
  "tokio",
  "tower",
  "tower-http",
@@ -1262,10 +1267,15 @@ version = "0.0.1"
 name = "qmp-gateway"
 version = "0.0.1"
 dependencies = [
+ "clap",
  "jsonschema",
  "qmp-contracts",
+ "qmp-domain",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -1279,6 +1289,7 @@ dependencies = [
  "libc",
  "qmp-contracts",
  "qmp-domain",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",

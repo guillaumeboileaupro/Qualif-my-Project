@@ -53,6 +53,10 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
         "api-error" => serde_json::from_value::<api::ApiError>(v).is_ok(),
         "health" => serde_json::from_value::<api::Health>(v).is_ok(),
         "gateway-request" => serde_json::from_value::<gateway::GatewayRequest>(v).is_ok(),
+        "gateway-response" => serde_json::from_value::<gateway::GatewayResponse>(v).is_ok(),
+        "submit-documents-response" => {
+            serde_json::from_value::<api::SubmitDocumentsResponse>(v).is_ok()
+        }
         other => panic!("schema sans type : {other}"),
     }
 }
@@ -239,4 +243,25 @@ fn local_repo_path_schema_matches_type() {
         ],
         |s| LocalRepoPath::try_from(s).is_ok(),
     );
+}
+
+/// Les exemples JSON du skill (SKILL.md) restent conformes aux schémas publiés (T04.06).
+#[test]
+fn skill_examples_match_the_published_schemas() {
+    let skill = fs::read_to_string(repo_root().join("SKILL.md")).unwrap_or_else(|e| panic!("{e}"));
+    let mut checked = 0;
+    for span in skill.split('`').skip(1).step_by(2) {
+        let schema = if span.starts_with(r#"{"source""#) {
+            "register-project-request"
+        } else if span.starts_with(r#"{"commit_sha""#) {
+            "submit-documents-request"
+        } else {
+            continue;
+        };
+        let value: Value = serde_json::from_str(span).unwrap_or_else(|e| panic!("{span} : {e}"));
+        assert!(validator(schema).is_valid(&value), "{schema} : {span}");
+        assert!(rust_accepts(schema, &value), "{schema} : {span}");
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "exemples du skill introuvables");
 }
