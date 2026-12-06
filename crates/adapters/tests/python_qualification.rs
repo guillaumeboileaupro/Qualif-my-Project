@@ -288,3 +288,16 @@ fn failed_project_installation_makes_tests_and_audit_not_run() {
         );
     }
 }
+
+/// Les fichiers que l'installation génère dans le projet sont disponibles pour les tests.
+#[test]
+fn build_outputs_of_the_installation_are_available_to_tests() {
+    let Some(runner) = runner() else { return };
+    let q = qualify(&runner, "python-build-output");
+    let tests = by_tool(&q, Tool::Pytest);
+    assert_eq!(
+        tests.tests.map(|c| (c.total, c.passed)),
+        Some((1, 1)),
+        "{tests:?}"
+    );
+}

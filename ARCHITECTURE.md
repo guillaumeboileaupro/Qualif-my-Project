@@ -161,6 +161,7 @@ Implémenté en T08 :
     - Les scripts d'installation s'exécutent. Tous les processus sont ensuite tués, puis c8 est réinstallé dans un dossier neuf : `npm ci --ignore-scripts`, configuration utilisateur neutre, registre explicite, cache neuf.
     - Le verrou à auditer est copié depuis la source en lecture seule (`/src`), donc hors de portée des scripts d'installation. À défaut, c'est celui que `npm install` a produit.
     - Les `node_modules` sont déplacés dans `/work/deps` pour l'archive, puis remis en place par les étapes suivantes.
+    - Les fichiers créés ou modifiés dans le composant par l'installation (scripts `prepare`, sorties de build) sont repérés par comparaison avec `/src`, archivés, puis remis en place avant les tests. Python fait de même (fichiers générés, extensions compilées). Les fichiers supprimés et les liens créés par l'installation ne sont pas suivis.
   - `node-test` (hors réseau) : `c8 npm test`, puis arrêt de tous les processus restants avant le résumé. Aucun rapport de test n'est commun aux frameworks : seul le code de sortie est interprété. Un échec donne un constat unique, non localisé, et les comptes de tests restent absents. Le script `test` par défaut de `npm init`, ou son absence, donne `not_run` (`no_tests`).
   - `node-audit` (réseau vers le registre npm) : `npm audit --package-lock-only` dans un dossier neutre, avec configuration neutre et registre explicite. Un avis produit un constat (identifiant GHSA, version installée lue dans le verrou). Une installation échouée donne `not_run` (`dependencies_not_installed`).
   - Résumé : `summarize.js`, avec les seuls modules intégrés, exécuté par le Node de l'image. La validation stricte est la même que pour Python : code de sortie cohérent avec les avis, champs inconnus refusés.
@@ -169,6 +170,7 @@ Implémenté en T08 :
   - `node-hostile` : `postinstall` qui remplace c8 par un faux et vide le verrou ; test qui tente de falsifier le résumé.
   - `node-clean-ts` : témoin TypeScript sans dépendance.
   - `node-broken-deps` : version de dépendance inexistante.
+  - `node-build-output` et `python-build-output` : fichier généré par l'installation et utilisé par les tests.
 
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.

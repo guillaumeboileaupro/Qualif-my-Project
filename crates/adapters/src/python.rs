@@ -7,7 +7,9 @@
 //!   projet lui-même s'il a un `pyproject.toml` ou un `setup.py`). Le code du dépôt peut s'exécuter
 //!   à ce moment ; tous ses processus sont ensuite tués et les outils sont réinstallés dans des
 //!   dossiers neufs, pour qu'il ne puisse pas les altérer. La liste des dépendances à auditer est
-//!   lue dans les métadonnées installées par l'interpréteur de l'image (`python -I`).
+//!   lue dans les métadonnées installées par l'interpréteur de l'image (`python -I`). Les fichiers
+//!   que l'installation a créés ou modifiés dans le composant (extensions compilées, fichiers
+//!   générés) sont archivés et remis en place avant les tests.
 //! - `python-test` (hors réseau) : `coverage run -m pytest` sur le composant, puis arrêt de tous
 //!   les processus restants avant le résumé (un processus détaché par les tests ne peut ni le
 //!   remplacer ni l'interrompre).
@@ -87,6 +89,15 @@ site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("purelib", vars=
 rm -f "$site/zz-qmp-testtools.pth"
 python -I -c "$1" freeze "$site" > "$D/qmp/frozen.txt" || exit 25
 echo /work/deps/testtools > "$site/zz-qmp-testtools.pth" || exit 25
+# Fichiers créés ou modifiés par l'installation dans la copie de travail (sorties de build) :
+# conservés pour les tests, qui repartent d'une copie neuve de la source.
+rm -rf "$D/overlay" && mkdir "$D/overlay" || exit 26
+find . -type f -print > /tmp/qmp-files.txt || exit 26
+while IFS= read -r f; do
+  if [ ! -f "/src/$QMP_COMPONENT/$f" ] || ! cmp -s "$f" "/src/$QMP_COMPONENT/$f"; then
+    mkdir -p "$D/overlay/$(dirname "$f")" && cp -p "$f" "$D/overlay/$f" || exit 26
+  fi
+done < /tmp/qmp-files.txt
 tar -C "$D" -cf - . >&3
 "#;
 
@@ -95,6 +106,7 @@ const TEST_SCRIPT: &str = r#"set -u
 D=/work/deps
 [ -f "$D/qmp/project-status" ] || { echo '{"tool":"pytest","error":"not_prepared"}'; exit 0; }
 exec 3>&1 1>&2
+[ ! -d "$D/overlay" ] || cp -pR "$D/overlay/." . || exit 27
 "$D/venv/bin/python" -m coverage run --data-file=/tmp/qmp-cov --source=. -m pytest -p no:cacheprovider -q --junitxml=/tmp/qmp-junit.xml 3>&-
 rc=$?
 "$D/venv/bin/python" -m coverage json --data-file=/tmp/qmp-cov -o /tmp/qmp-cov.json -q 3>&-

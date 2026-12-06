@@ -70,3 +70,9 @@ aucun constat, couverture mesurée, aucune dépendance auditée.
 
 Le projet dépend d'une version inexistante de `lodash`, donc l'installation échoue. Résultat
 attendu : `npm test` et `npm audit` sont `not_run` (`dependencies_not_installed`).
+
+## `python-build-output` et `node-build-output`
+
+L'installation génère un fichier dans le projet : `generated.py` (par `setup.py`) ou
+`dist/value.js` (par le script npm `prepare`). Les tests l'utilisent. Résultat attendu : les
+tests passent, car la sortie de l'installation est remise en place avant eux.

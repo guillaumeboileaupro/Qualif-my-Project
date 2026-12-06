@@ -123,3 +123,14 @@ fn failed_installation_and_missing_preparation_are_not_run() {
         );
     }
 }
+
+/// Les fichiers que l'installation génère dans le projet (script `prepare`) sont disponibles
+/// pour les tests, qui repartent d'une copie neuve de la source.
+#[test]
+fn build_outputs_of_the_installation_are_available_to_tests() {
+    let Some(runner) = common::runner(node::IMAGE) else {
+        return;
+    };
+    let (tests, _) = qualify(&session(&runner, "node-build-output"));
+    assert!(tests.findings.is_empty(), "{tests:?}");
+}

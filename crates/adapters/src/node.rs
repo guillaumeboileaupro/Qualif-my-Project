@@ -8,7 +8,9 @@
 //!   `npm-shrinkwrap.json`, sinon `npm install` (versions alors non figées). Les scripts
 //!   d'installation des dépendances s'exécutent ; tous les processus sont ensuite tués et c8 est
 //!   réinstallé dans un dossier neuf, avec une configuration npm neutre et un cache neuf. Les
-//!   `node_modules` sont déplacés dans `/work/deps` pour l'archive.
+//!   `node_modules` sont déplacés dans `/work/deps` pour l'archive, avec les fichiers que
+//!   l'installation a créés ou modifiés dans le composant (scripts `prepare`, sorties de build),
+//!   remis en place avant les tests.
 //! - `node-test` (hors réseau) : `c8 npm test`, puis arrêt de tous les processus restants avant le
 //!   résumé (un processus détaché par les tests ne peut ni le remplacer ni l'interrompre). Sans rapport de test commun aux frameworks, seul
 //!   le code de sortie est interprété : un échec donne un constat unique, non localisé.
@@ -77,6 +79,15 @@ elif [ -f "$src/package-lock.json" ]; then
 elif [ -f package-lock.json ]; then
   cp package-lock.json "$D/qmp/audit/package-lock.json" || exit 23
 fi
+# Fichiers créés ou modifiés par l'installation dans la copie de travail (sorties de build) :
+# conservés pour les tests, qui repartent d'une copie neuve de la source.
+rm -rf "$D/overlay" && mkdir "$D/overlay" || exit 26
+find . -name node_modules -prune -o -type f -print > /tmp/qmp-files.txt || exit 26
+while IFS= read -r f; do
+  if [ ! -f "/src/$QMP_COMPONENT/$f" ] || ! cmp -s "$f" "/src/$QMP_COMPONENT/$f"; then
+    mkdir -p "$D/overlay/$(dirname "$f")" && cp -p "$f" "$D/overlay/$f" || exit 26
+  fi
+done < /tmp/qmp-files.txt
 find . -name node_modules -type d -prune > /tmp/qmp-nm.txt || exit 24
 while IFS= read -r m; do
   mkdir -p "$D/nm/$(dirname "$m")" && mv "$m" "$D/nm/$m" || exit 24
@@ -94,6 +105,7 @@ export npm_config_update_notifier=false npm_config_fund=false
 while IFS= read -r m; do
   mkdir -p "$(dirname "$m")" && mv "$D/nm/$m" "$m"
 done < /tmp/qmp-nm.txt
+[ ! -d "$D/overlay" ] || cp -pR "$D/overlay/." . || exit 27
 "$D/tools/node_modules/.bin/c8" --reporter=json-summary --report-dir=/work/qmp-cov --temp-directory=/work/qmp-c8 npm test 3>&-
 rc=$?
 kill -9 -1 2>/dev/null
