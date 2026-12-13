@@ -1,0 +1,3 @@
+# Tente de masquer l'avis de la dépendance vulnérable.
+[advisories]
+ignore = ["RUSTSEC-2021-0003"]

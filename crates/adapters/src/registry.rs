@@ -26,7 +26,7 @@ pub struct AdapterSpec {
     /// Image de base (référence sans étiquette).
     pub image: &'static str,
     /// Image épinglée `nom@sha256:...` utilisée par les étapes ; absente tant que l'adaptateur
-    /// n'a pas d'étapes (T09) : ses outils ne peuvent alors pas s'exécuter.
+    /// n'a pas d'étapes : ses outils ne peuvent alors pas s'exécuter.
     pub image_digest: Option<&'static str>,
 }
 
@@ -55,16 +55,23 @@ pub const fn downloads_for(tool: Tool) -> &'static [DownloadSource] {
         Tool::PipAudit => &[DownloadSource::Pypi, DownloadSource::PypiAdvisories],
         Tool::NpmTest | Tool::NpmAudit => &[DownloadSource::Npm],
         Tool::CargoTest => &[DownloadSource::CratesIo],
-        Tool::CargoAudit => &[DownloadSource::CratesIo, DownloadSource::RustsecAdvisories],
+        Tool::CargoAudit => &[
+            DownloadSource::CratesIo,
+            DownloadSource::RustsecAdvisories,
+            DownloadSource::RustsecReleases,
+        ],
     }
 }
 
-/// Version figée d'un outil ; absente tant que son adaptateur ne l'a pas figée (T09).
+/// Version figée d'un outil.
 #[must_use]
 pub const fn tool_version(tool: Tool) -> Option<&'static str> {
     match crate::python::version(tool) {
         Some(v) => Some(v),
-        None => crate::node::version(tool),
+        None => match crate::node::version(tool) {
+            Some(v) => Some(v),
+            None => crate::rust::version(tool),
+        },
     }
 }
 
@@ -147,7 +154,7 @@ pub static REGISTRY: [AdapterSpec; 3] = [
             (Axis::Security, Tool::CargoAudit),
         ],
         image: "docker.io/library/rust",
-        image_digest: None,
+        image_digest: Some(crate::rust::IMAGE),
     },
 ];
 

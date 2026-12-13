@@ -1,0 +1,12 @@
+[package]
+name = "qmp-rust-hostile"
+version = "0.1.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[dependencies]
+smallvec = "=1.6.0"

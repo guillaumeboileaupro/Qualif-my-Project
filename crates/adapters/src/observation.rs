@@ -66,6 +66,8 @@ pub enum NotRunReason {
     DependenciesNotInstalled,
     /// Aucun test collecté.
     NoTests,
+    /// Le code ou ses tests ne compilent pas : aucun test n'a pu s'exécuter.
+    BuildFailed,
     TimedOut,
     OutOfMemory,
     Killed,

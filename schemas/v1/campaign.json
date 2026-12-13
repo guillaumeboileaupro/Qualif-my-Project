@@ -356,6 +356,11 @@
           "description": "Base `RustSec` (github.com/rustsec/advisory-db).",
           "type": "string",
           "const": "rustsec_advisories"
+        },
+        {
+          "description": "Binaire publié de cargo-audit (github.com/rustsec/rustsec, releases), vérifié par son\nempreinte.",
+          "type": "string",
+          "const": "rustsec_releases"
         }
       ]
     },
