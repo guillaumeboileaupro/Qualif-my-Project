@@ -90,7 +90,7 @@ Implémenté en T05 :
 - **Plan (`crates/engine`)** : listes triées, sans horodatage. La même entrée donne le même JSON et la même empreinte SHA-256.
   - Il explicite composants, contrôles, outils, images, téléchargements, réseau (préparation seulement, tests coupés), budget borné et IA (désactivée par défaut).
   - Un fournisseur cloud exige un consentement explicite.
-  - Versions d'outils et digests d'images restent absents jusqu'à T06-T09 ; ils seront figés avant toute exécution.
+  - Versions d'outils et digests d'images : figés par les adaptateurs (T07-T09).
 - **Approbation** :
   - Migration 0003 : plan canonique et empreinte, revérifiée à chaque lecture, et dernier plan approuvé complet.
   - L'approbation vise l'empreinte exacte lue par l'utilisateur.
@@ -171,6 +171,31 @@ Implémenté en T08 :
   - `node-clean-ts` : témoin TypeScript sans dépendance.
   - `node-broken-deps` : version de dépendance inexistante.
   - `node-build-output` et `python-build-output` : fichier généré par l'installation et utilisé par les tests.
+
+Implémenté en T09 :
+- **Adaptateur Rust (`crates/adapters/src/rust.rs`)** :
+  - Image `rust:1` épinglée par digest (Rust 1.100.1). La variante complète est retenue pour son compilateur C, `curl` et les en-têtes `OpenSSL` dont dépendent des crates courantes ; elle pèse environ 2,4 Go. La passerelle l'autorise d'office et le plan porte les versions.
+  - La chaîne d'outils de l'image est imposée (`RUSTUP_TOOLCHAIN`) : un `rust-toolchain.toml` du dépôt ne déclenche aucun téléchargement et n'est pas respecté.
+  - cargo-audit 0.23.0 : binaire publié par `RustSec`, vérifié par son empreinte SHA-256 avant extraction. Le compiler prendrait environ 4 minutes. Nouvelle source de téléchargement du plan : `rustsec_releases`, déclarée aussi pour `cargo test`, car la préparation commune télécharge toujours cargo-audit. Plateforme x86-64 seulement.
+  - `rust-prepare` (réseau) :
+    - Verrou de l'espace de travail trouvé par `cargo locate-project --workspace`. `cargo fetch --locked` s'il existe ; sinon il est généré, statut `unlocked` (versions non figées).
+    - `cargo fetch` n'exécute aucun code du dépôt. Tous les processus sont tout de même tués avant le téléchargement de cargo-audit.
+    - Le cache des crates (`CARGO_HOME` dans `/work/deps`) est archivé. Le verrou à auditer est copié depuis `/src` ; à défaut, c'est le verrou généré.
+    - Les fichiers créés ou modifiés dans le dépôt (verrou généré, y compris à la racine d'un espace de travail parent) sont remis en place avant les tests.
+  - `rust-test` (hors réseau) :
+    - L'état de la préparation est lu avant d'exécuter le moindre code du dépôt (`build.rs`, macros procédurales, tests).
+    - `cargo test --workspace --frozen --no-run`, puis, si la compilation réussit, `cargo test --workspace --frozen --no-fail-fast`. Tous les paquets de l'espace de travail sont testés, car la détection rattache les manifestes imbriqués au composant. Tous les processus sont ensuite tués avant le résumé.
+    - Le résumé reprend les lignes `test result:` (sommées) et `test ... FAILED` (un constat par test). Une compilation en échec donne `not_run` (`build_failed`).
+    - Un code de sortie en échec sans test nommé (binaire interrompu, rapport réécrit) reste un constat non localisé ; un succès annoncé avec des échecs est incohérent (`not_run`).
+    - Pas de mesure de couverture en V1.
+  - `rust-audit` (réseau vers la base `RustSec`) : cargo-audit dans un dossier neutre, avec un `CARGO_HOME` et une base neufs. Une configuration `.cargo/audit.toml` du dépôt (avis ignorés) n'est pas lue. Le rapport JSON de l'outil est validé côté Rust : code de sortie, indicateur et nombre d'avis cohérents.
+  - Le conteneur Rust n'a ni Python ni Node. Chaque étape écrit donc une ligne d'en-tête JSON construite par le script, avec des valeurs numériques ou des mots fixes, puis le corps brut. `summary_with_body` lit ce format.
+- **Fixtures de qualification** :
+  - `rust-anomalies` : test en échec, `smallvec` 1.6.0 vulnérable (RUSTSEC-2021-0003).
+  - `rust-hostile` : `build.rs` qui falsifie l'état de la préparation et détache un processus qui réécrit le rapport de libtest ; `.cargo/audit.toml` qui ignore l'avis.
+  - `rust-clean` : témoin sans verrou, avec un `rust-toolchain.toml` absent de l'image.
+  - `rust-workspace` : paquet racine qui passe, membre dont le test échoue.
+  - `rust-broken-deps` : version de dépendance inexistante. `rust-build-error` : code qui ne compile pas.
 
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.

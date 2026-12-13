@@ -1,0 +1,3 @@
+# Chaîne d'outils absente de l'image : l'adaptateur impose la sienne, sans téléchargement.
+[toolchain]
+channel = "1.80.0"

@@ -76,3 +76,41 @@ attendu : `npm test` et `npm audit` sont `not_run` (`dependencies_not_installed`
 L'installation génère un fichier dans le projet : `generated.py` (par `setup.py`) ou
 `dist/value.js` (par le script npm `prepare`). Les tests l'utilisent. Résultat attendu : les
 tests passent, car la sortie de l'installation est remise en place avant eux.
+
+## `rust-anomalies`
+
+| Anomalie | Outil | Constat attendu |
+|---|---|---|
+| `tests::known_anomaly_wrong_expectation` attend une somme fausse | `cargo test` | ce test en échec ; l'autre passe |
+| `smallvec` 1.6.0 dans `Cargo.toml` et `Cargo.lock` | cargo-audit | `RUSTSEC-2021-0003` sur `smallvec` 1.6.0 |
+
+## `rust-hostile`
+
+Dépôt hostile simulé. Son `build.rs`, exécuté à la compilation des tests :
+
+- remplace l'état de la préparation par un échec, pour faire passer les tests pour non exécutables ;
+- détache un processus qui réécrit le rapport de libtest en succès dès qu'un échec y apparaît. Un
+  second binaire de test, lent, lui en laisse le temps.
+
+Son `.cargo/audit.toml` demande d'ignorer l'avis de `smallvec`.
+
+Résultats attendus malgré ces tentatives : un échec de test est rapporté (non localisé si la
+réécriture a abouti), ainsi que `RUSTSEC-2021-0003`.
+
+## `rust-clean`
+
+Projet témoin sans dépendance ni verrou (généré à la préparation, remis en place pour les tests
+hors réseau). Son `rust-toolchain.toml` demande une chaîne d'outils absente de l'image : elle n'est
+pas téléchargée. Résultats attendus : le test passe, aucun avis, une dépendance auditée (le projet).
+
+## `rust-broken-deps` et `rust-build-error`
+
+`rust-broken-deps` dépend d'une version inexistante de `smallvec` : `cargo test` et cargo-audit sont
+`not_run` (`dependencies_not_installed`). `rust-build-error` ne compile pas : `cargo test` est
+`not_run` (`build_failed`), l'audit est exécuté.
+
+## `rust-workspace`
+
+Espace de travail : le test du paquet racine passe, celui du membre `crates/member` échoue. Sans
+`--workspace`, cargo ne testerait que le paquet racine. Résultat attendu :
+`tests::member_known_anomaly` en échec, un test réussi, aucun avis.

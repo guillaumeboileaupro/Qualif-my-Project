@@ -37,22 +37,28 @@ struct NotPrepared {
 
 /// Ligne de résumé unique, ou raison de l'absence de rapport exploitable.
 pub(crate) fn summary_line(report: &RunReport) -> Result<&str, NotRunReason> {
+    match summary_with_body(report)? {
+        (line, "") => Ok(line),
+        _ => Err(NotRunReason::InvalidOutput),
+    }
+}
+
+/// Ligne d'en-tête suivie d'un corps (lignes, chacune terminée par un saut de ligne, ou vide),
+/// ou raison de l'absence de rapport exploitable.
+pub(crate) fn summary_with_body(report: &RunReport) -> Result<(&str, &str), NotRunReason> {
     match report.outcome {
         RunOutcome::Exited => {}
         RunOutcome::TimedOut => return Err(NotRunReason::TimedOut),
         RunOutcome::OutOfMemory => return Err(NotRunReason::OutOfMemory),
         RunOutcome::Killed => return Err(NotRunReason::Killed),
     }
-    if report.exit_code != Some(0) || report.stdout_truncated {
+    if report.exit_code != Some(0) || report.stdout_truncated || !report.stdout.ends_with('\n') {
         return Err(NotRunReason::InvalidOutput);
     }
-    let line = report
+    let (line, body) = report
         .stdout
-        .strip_suffix('\n')
+        .split_once('\n')
         .ok_or(NotRunReason::InvalidOutput)?;
-    if line.contains('\n') {
-        return Err(NotRunReason::InvalidOutput);
-    }
     if let Ok(np) = serde_json::from_str::<NotPrepared>(line) {
         return Err(if np.error == "not_prepared" {
             NotRunReason::NotPrepared
@@ -60,7 +66,7 @@ pub(crate) fn summary_line(report: &RunReport) -> Result<&str, NotRunReason> {
             NotRunReason::ToolError
         });
     }
-    Ok(line)
+    Ok((line, body))
 }
 
 /// La préparation a-t-elle produit les dépendances ?

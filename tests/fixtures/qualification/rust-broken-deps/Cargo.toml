@@ -1,0 +1,9 @@
+[package]
+name = "qmp-rust-broken-deps"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Version inexistante : la résolution des dépendances échoue.
+[dependencies]
+smallvec = "=999.0.0"

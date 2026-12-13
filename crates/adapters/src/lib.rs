@@ -5,7 +5,8 @@
 //! écosystèmes pris en charge et signale les autres technologies comme non vérifiées. Le
 //! contenu des fichiers n'est jamais lu ni exécuté : un dépôt hostile ne peut rien déclencher.
 //!
-//! T07 et T08 ajoutent les adaptateurs Python ([`python`]) et JS/TS ([`node`]) : étapes
+//! T07, T08 et T09 ajoutent les adaptateurs Python ([`python`]), JS/TS ([`node`]) et Rust
+//! ([`rust`]) : étapes
 //! conteneurisées inscrites au registre figé de la passerelle ([`step_registry`]) et normalisation
 //! de leurs sorties en [`observation`]s.
 
@@ -14,6 +15,7 @@ pub mod node;
 pub mod observation;
 pub mod python;
 mod registry;
+pub mod rust;
 mod summary;
 
 pub use detect::{Detection, EXCLUDED_DIRS, detect};
@@ -25,6 +27,7 @@ pub fn step_registry() -> qmp_runner::StepRegistry {
     python::steps()
         .into_iter()
         .chain(node::steps())
+        .chain(rust::steps())
         .fold(qmp_runner::StepRegistry::v1(), |reg, (id, step)| {
             reg.with(&id, step)
         })

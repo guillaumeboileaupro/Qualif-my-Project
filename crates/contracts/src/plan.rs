@@ -230,6 +230,9 @@ pub enum DownloadSource {
     CratesIo,
     /// Base `RustSec` (github.com/rustsec/advisory-db).
     RustsecAdvisories,
+    /// Binaire publié de cargo-audit (github.com/rustsec/rustsec, releases), vérifié par son
+    /// empreinte.
+    RustsecReleases,
 }
 
 /// Accès réseau.

@@ -125,22 +125,20 @@ fn automatic_plan_is_explicit_for_a_mixed_repository() {
             Tool::CargoAudit
         ]
     );
-    // Outils et images figés pour Python (T07) et JS/TS (T08) ; Rust attend T09.
-    for t in &p.tools {
-        let rust = matches!(t.tool, Tool::CargoTest | Tool::CargoAudit);
-        assert_eq!(t.version.is_none(), rust, "{t:?}");
-    }
-    for i in &p.images {
-        let rust = i.language == Language::Rust;
-        assert_eq!(i.digest.is_none(), rust, "{i:?}");
-    }
+    // Outils et images figés pour Python (T07), JS/TS (T08) et Rust (T09).
+    assert!(p.tools.iter().all(|t| t.version.is_some()), "{:?}", p.tools);
+    assert!(
+        p.images.iter().all(|i| i.digest.is_some()),
+        "{:?}",
+        p.images
+    );
     assert!(
         p.tools
             .iter()
             .any(|t| t.version.as_deref() == Some("9.2.0"))
     );
     assert_eq!(p.images.len(), 3);
-    assert_eq!(p.downloads.len(), 5);
+    assert_eq!(p.downloads.len(), 6);
     assert!(p.network.preparation && !p.network.tests);
     assert_eq!(p.resources, ResourceBudget::DEFAULT);
     assert!(p.ai.providers.is_empty() && !p.ai.cloud_data);

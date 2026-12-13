@@ -1,0 +1,9 @@
+[package]
+name = "qmp-rust-anomalies"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Version vulnérable connue (RUSTSEC-2021-0003), verrouillée dans Cargo.lock.
+[dependencies]
+smallvec = "=1.6.0"
