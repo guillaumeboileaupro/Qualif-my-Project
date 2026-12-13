@@ -1,6 +1,9 @@
 //! Tests unitaires de l'adaptateur Rust : registre d'étapes et normalisation.
 
-use qmp_contracts::gateway::{ResourceLimits, RunOutcome};
+use qmp_contracts::{
+    gateway::{ResourceLimits, RunOutcome},
+    plan::DownloadSource,
+};
 use qmp_domain::ImageDigest;
 
 use super::*;
@@ -88,6 +91,25 @@ fn steps_are_registered_with_the_expected_network_and_dependencies() {
     assert_eq!(CARGO_AUDIT_SHA256.len(), 64);
     assert!(CARGO_AUDIT_SHA256.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(ImageDigest::try_from(IMAGE.to_owned()).is_ok());
+    // Les deux appels de cargo couvrent tout l'espace de travail.
+    assert_eq!(
+        test.argv[2]
+            .matches("cargo test --workspace --frozen")
+            .count(),
+        2
+    );
+}
+
+/// La préparation télécharge cargo-audit quel que soit l'outil retenu : chaque outil Rust
+/// déclare donc sa source, pour qu'un plan limité aux tests l'approuve aussi.
+#[test]
+fn every_rust_tool_declares_the_sources_of_the_shared_preparation() {
+    for tool in [Tool::CargoTest, Tool::CargoAudit] {
+        let sources = crate::downloads_for(tool);
+        for source in [DownloadSource::CratesIo, DownloadSource::RustsecReleases] {
+            assert!(sources.contains(&source), "{tool:?} : {source:?}");
+        }
+    }
 }
 
 #[test]

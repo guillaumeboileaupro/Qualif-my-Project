@@ -4,16 +4,18 @@
 //!   pour les crates qui en dépendent). La chaîne d'outils est imposée (`RUSTUP_TOOLCHAIN`) : un
 //!   `rust-toolchain.toml` du dépôt ne déclenche aucun téléchargement.
 //! - cargo-audit 0.23.0 : binaire publié par `RustSec` (x86-64 seulement), vérifié par son
-//!   empreinte SHA-256 avant d'être extrait ; la compiler prendrait plusieurs minutes.
+//!   empreinte SHA-256 avant d'être extrait ; la compiler prendrait plusieurs minutes. La
+//!   préparation commune le télécharge toujours : sa source est déclarée pour les deux outils.
 //! - `rust-prepare` (réseau) : `cargo fetch --locked` sur le `Cargo.lock` de l'espace de travail,
 //!   ou génération du verrou s'il manque (versions alors non figées). `cargo fetch` n'exécute pas
 //!   de code du dépôt ; tous les processus sont tout de même tués avant le téléchargement de
 //!   cargo-audit. Le cache des crates (`CARGO_HOME`) est archivé avec les fichiers que la
 //!   préparation a créés ou modifiés dans le dépôt (verrou généré), remis en place avant les tests.
-//! - `rust-test` (hors réseau) : compilation (`cargo test --no-run`), puis `cargo test
-//!   --no-fail-fast` ; tous les processus sont tués avant le résumé. L'état de la préparation est
-//!   lu avant d'exécuter le moindre code du dépôt (scripts `build.rs`, tests). Pas de mesure de
-//!   couverture en V1.
+//! - `rust-test` (hors réseau) : compilation (`cargo test --workspace --no-run`), puis `cargo
+//!   test --workspace --no-fail-fast` : tous les paquets de l'espace de travail, car la détection
+//!   rattache les manifestes imbriqués au composant. Tous les processus sont tués avant le
+//!   résumé. L'état de la préparation est lu avant d'exécuter le moindre code du dépôt (scripts
+//!   `build.rs`, tests). Pas de mesure de couverture en V1.
 //! - `rust-audit` (réseau vers la base d'avis) : cargo-audit dans un dossier neutre, sur le verrou
 //!   d'origine lu dans la source en lecture seule (`/src`) ; une configuration `.cargo/audit.toml`
 //!   du dépôt (avis ignorés) n'est donc pas lue. Sans verrou d'origine, c'est le verrou généré.
@@ -114,10 +116,10 @@ brc=-1
 rc=-1
 : > /work/qmp-test.out || exit 28
 if [ "$st" = ok ] || [ "$st" = unlocked ]; then
-  cargo test --frozen --no-run 3>&-
+  cargo test --workspace --frozen --no-run 3>&-
   brc=$?
   if [ "$brc" -eq 0 ]; then
-    cargo test --frozen --no-fail-fast > /work/qmp-test.out 3>&-
+    cargo test --workspace --frozen --no-fail-fast > /work/qmp-test.out 3>&-
     rc=$?
   fi
 fi

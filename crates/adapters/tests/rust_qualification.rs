@@ -114,6 +114,26 @@ fn a_hostile_repository_cannot_hide_its_anomalies() {
     assert!(smallvec_advisory(&audit), "{audit:?}");
 }
 
+/// Espace de travail avec un paquet racine qui passe et un membre dont le test échoue : la
+/// détection en fait un seul composant, dont tous les paquets sont testés.
+#[test]
+fn every_package_of_a_workspace_is_tested() {
+    let Some(runner) = common::runner(rust::IMAGE) else {
+        return;
+    };
+    let (tests, audit) = qualify(&session(&runner, "rust-workspace"));
+    assert_eq!(
+        tests.findings,
+        vec![Finding::TestFailure {
+            test: "tests::member_known_anomaly".to_owned(),
+            failure: FailureKind::Failure,
+            message: "test en échec".to_owned(),
+        }]
+    );
+    assert_eq!(tests.tests.map(|t| (t.passed, t.failed)), Some((1, 1)));
+    assert!(audit.findings.is_empty(), "{audit:?}");
+}
+
 #[test]
 fn failed_resolution_build_errors_and_missing_preparation_are_not_run() {
     let Some(runner) = common::runner(rust::IMAGE) else {

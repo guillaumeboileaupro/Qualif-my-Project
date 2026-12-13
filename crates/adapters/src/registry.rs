@@ -54,7 +54,8 @@ pub const fn downloads_for(tool: Tool) -> &'static [DownloadSource] {
         Tool::Pytest | Tool::Bandit => &[DownloadSource::Pypi],
         Tool::PipAudit => &[DownloadSource::Pypi, DownloadSource::PypiAdvisories],
         Tool::NpmTest | Tool::NpmAudit => &[DownloadSource::Npm],
-        Tool::CargoTest => &[DownloadSource::CratesIo],
+        // La préparation commune télécharge aussi cargo-audit, même sans audit au plan.
+        Tool::CargoTest => &[DownloadSource::CratesIo, DownloadSource::RustsecReleases],
         Tool::CargoAudit => &[
             DownloadSource::CratesIo,
             DownloadSource::RustsecAdvisories,

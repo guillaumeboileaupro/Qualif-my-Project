@@ -108,3 +108,9 @@ pas téléchargée. Résultats attendus : le test passe, aucun avis, une dépend
 `rust-broken-deps` dépend d'une version inexistante de `smallvec` : `cargo test` et cargo-audit sont
 `not_run` (`dependencies_not_installed`). `rust-build-error` ne compile pas : `cargo test` est
 `not_run` (`build_failed`), l'audit est exécuté.
+
+## `rust-workspace`
+
+Espace de travail : le test du paquet racine passe, celui du membre `crates/member` échoue. Sans
+`--workspace`, cargo ne testerait que le paquet racine. Résultat attendu :
+`tests::member_known_anomaly` en échec, un test réussi, aucun avis.

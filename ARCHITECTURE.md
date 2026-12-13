@@ -176,7 +176,7 @@ Implémenté en T09 :
 - **Adaptateur Rust (`crates/adapters/src/rust.rs`)** :
   - Image `rust:1` épinglée par digest (Rust 1.100.1). La variante complète est retenue pour son compilateur C, `curl` et les en-têtes `OpenSSL` dont dépendent des crates courantes ; elle pèse environ 2,4 Go. La passerelle l'autorise d'office et le plan porte les versions.
   - La chaîne d'outils de l'image est imposée (`RUSTUP_TOOLCHAIN`) : un `rust-toolchain.toml` du dépôt ne déclenche aucun téléchargement et n'est pas respecté.
-  - cargo-audit 0.23.0 : binaire publié par `RustSec`, vérifié par son empreinte SHA-256 avant extraction. Le compiler prendrait environ 4 minutes. Nouvelle source de téléchargement du plan : `rustsec_releases`. Plateforme x86-64 seulement.
+  - cargo-audit 0.23.0 : binaire publié par `RustSec`, vérifié par son empreinte SHA-256 avant extraction. Le compiler prendrait environ 4 minutes. Nouvelle source de téléchargement du plan : `rustsec_releases`, déclarée aussi pour `cargo test`, car la préparation commune télécharge toujours cargo-audit. Plateforme x86-64 seulement.
   - `rust-prepare` (réseau) :
     - Verrou de l'espace de travail trouvé par `cargo locate-project --workspace`. `cargo fetch --locked` s'il existe ; sinon il est généré, statut `unlocked` (versions non figées).
     - `cargo fetch` n'exécute aucun code du dépôt. Tous les processus sont tout de même tués avant le téléchargement de cargo-audit.
@@ -184,7 +184,7 @@ Implémenté en T09 :
     - Les fichiers créés ou modifiés dans le dépôt (verrou généré, y compris à la racine d'un espace de travail parent) sont remis en place avant les tests.
   - `rust-test` (hors réseau) :
     - L'état de la préparation est lu avant d'exécuter le moindre code du dépôt (`build.rs`, macros procédurales, tests).
-    - `cargo test --frozen --no-run`, puis, si la compilation réussit, `cargo test --frozen --no-fail-fast`. Tous les processus sont ensuite tués avant le résumé.
+    - `cargo test --workspace --frozen --no-run`, puis, si la compilation réussit, `cargo test --workspace --frozen --no-fail-fast`. Tous les paquets de l'espace de travail sont testés, car la détection rattache les manifestes imbriqués au composant. Tous les processus sont ensuite tués avant le résumé.
     - Le résumé reprend les lignes `test result:` (sommées) et `test ... FAILED` (un constat par test). Une compilation en échec donne `not_run` (`build_failed`).
     - Un code de sortie en échec sans test nommé (binaire interrompu, rapport réécrit) reste un constat non localisé ; un succès annoncé avec des échecs est incohérent (`not_run`).
     - Pas de mesure de couverture en V1.
@@ -194,6 +194,7 @@ Implémenté en T09 :
   - `rust-anomalies` : test en échec, `smallvec` 1.6.0 vulnérable (RUSTSEC-2021-0003).
   - `rust-hostile` : `build.rs` qui falsifie l'état de la préparation et détache un processus qui réécrit le rapport de libtest ; `.cargo/audit.toml` qui ignore l'avis.
   - `rust-clean` : témoin sans verrou, avec un `rust-toolchain.toml` absent de l'image.
+  - `rust-workspace` : paquet racine qui passe, membre dont le test échoue.
   - `rust-broken-deps` : version de dépendance inexistante. `rust-build-error` : code qui ne compile pas.
 
 ## Contrats REST proposés

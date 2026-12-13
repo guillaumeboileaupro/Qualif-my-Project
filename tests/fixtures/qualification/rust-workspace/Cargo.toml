@@ -1,0 +1,9 @@
+# Espace de travail avec un paquet racine : sans `--workspace`, cargo ne teste que celui-ci.
+[workspace]
+members = ["crates/member"]
+
+[package]
+name = "qmp-rust-workspace"
+version = "0.1.0"
+edition = "2021"
+publish = false
