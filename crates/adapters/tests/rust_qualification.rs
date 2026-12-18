@@ -131,6 +131,11 @@ fn every_package_of_a_workspace_is_tested() {
         }]
     );
     assert_eq!(tests.tests.map(|t| (t.passed, t.failed)), Some((1, 1)));
+    assert_eq!(tests.passed_tests, ["tests::root_f01_passes"]);
+    // Ressources réelles du conteneur.
+    let usage = tests.usage.unwrap_or_else(|| panic!("{tests:?}"));
+    assert!(usage.cpu_ms.is_some_and(|v| v > 0), "{usage:?}");
+    assert!(usage.memory_peak_bytes.is_some_and(|v| v > 0), "{usage:?}");
     assert!(audit.findings.is_empty(), "{audit:?}");
 }
 

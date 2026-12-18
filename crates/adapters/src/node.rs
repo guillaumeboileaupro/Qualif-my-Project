@@ -30,7 +30,8 @@ use serde::Deserialize;
 
 use crate::{
     observation::{
-        Coverage, FailureKind, Finding, MAX_FINDINGS, NotRunReason, Observation, ToolOutcome, clean,
+        Coverage, FailureKind, Finding, MAX_FINDINGS, NotRunReason, Observation, ToolOutcome,
+        Usage, clean,
     },
     summary::{step, summary_line},
 };
@@ -188,6 +189,8 @@ struct TestSummary {
     exit_code: i32,
     has_test_script: bool,
     project_deps: String,
+    #[serde(default)]
+    usage: Option<Usage>,
     coverage: Option<Coverage>,
 }
 
@@ -249,6 +252,8 @@ fn npm_test(line: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests: None,
         coverage: s.coverage.filter(|c| c.covered_lines <= c.statements),
+        passed_tests: Vec::new(),
+        usage: s.usage,
         dependencies: None,
         findings_total: u32::from(!findings.is_empty()),
         findings,
@@ -291,6 +296,8 @@ fn audit(line: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests: None,
         coverage: None,
+        passed_tests: Vec::new(),
+        usage: None,
         dependencies: Some(s.dependencies),
         findings_total: s
             .vulnerabilities_total

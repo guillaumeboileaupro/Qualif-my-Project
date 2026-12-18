@@ -50,6 +50,9 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
             serde_json::from_value::<api::CreateCampaignRequest>(v).is_ok()
         }
         "campaign" => serde_json::from_value::<api::Campaign>(v).is_ok(),
+        "campaign-result" => {
+            serde_json::from_value::<qmp_contracts::result::CampaignResult>(v).is_ok()
+        }
         "revise-plan-request" => serde_json::from_value::<api::RevisePlanRequest>(v).is_ok(),
         "approve-campaign-request" => {
             serde_json::from_value::<api::ApproveCampaignRequest>(v).is_ok()

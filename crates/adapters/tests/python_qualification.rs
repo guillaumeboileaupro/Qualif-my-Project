@@ -113,6 +113,12 @@ fn known_anomalies_of_the_python_fixture_are_all_reported() {
     let tests = by_tool(&q, Tool::Pytest);
     let counts = tests.tests.unwrap_or_else(|| panic!("{tests:?}"));
     assert_eq!((counts.total, counts.passed, counts.failed), (3, 2, 1));
+    // Aucun nom de test de ce dépôt ne porte d'identifiant.
+    assert!(tests.passed_tests.is_empty(), "{tests:?}");
+    // Ressources réelles du conteneur.
+    let usage = tests.usage.unwrap_or_else(|| panic!("{tests:?}"));
+    assert!(usage.cpu_ms.is_some_and(|v| v > 0), "{usage:?}");
+    assert!(usage.memory_peak_bytes.is_some_and(|v| v > 0), "{usage:?}");
     assert_eq!(
         tests.findings,
         vec![Finding::TestFailure {

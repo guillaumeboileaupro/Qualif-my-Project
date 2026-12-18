@@ -19,6 +19,15 @@ pub struct NewDocument<'a> {
     pub content: &'a [u8],
 }
 
+/// Document tel que persisté ; le contenu est un artefact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentRecord {
+    pub path: RelativeDocPath,
+    pub kind: DocumentKind,
+    pub provenance: Provenance,
+    pub sha256: ArtifactRef,
+}
+
 /// Projet tel que persisté.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectRecord {
@@ -316,6 +325,30 @@ impl Storage {
             self.artifacts.remove(d)?;
         }
         Ok(statuses)
+    }
+
+    /// Documents reçus pour une version, triés par chemin.
+    ///
+    /// # Errors
+    /// Erreur de base de données ou donnée persistée invalide.
+    pub async fn documents(&self, version: VersionId) -> Result<Vec<DocumentRecord>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT path, kind, provenance, sha256 FROM documents WHERE version_id = ? ORDER BY path",
+        )
+        .bind(version.0)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(DocumentRecord {
+                    path: RelativeDocPath::try_from(row.try_get::<String, _>(0)?)
+                        .map_err(corrupted)?,
+                    kind: enum_parse(row.try_get(1)?)?,
+                    provenance: enum_parse(row.try_get(2)?)?,
+                    sha256: artifact_ref(row.try_get(3)?)?,
+                })
+            })
+            .collect()
     }
 
     /// Natures et provenances des documents reçus pour une version.

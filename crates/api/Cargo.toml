@@ -11,7 +11,7 @@ qmp-domain.workspace = true
 qmp-gateway.workspace = true
 qmp-storage.workspace = true
 qmp-engine.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 sha2.workspace = true
 axum.workspace = true
 serde.workspace = true
@@ -23,6 +23,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+qmp-adapters.workspace = true
+qmp-runner.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 http-body-util.workspace = true

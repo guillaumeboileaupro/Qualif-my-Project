@@ -9,9 +9,17 @@ publish.workspace = true
 qmp-domain.workspace = true
 qmp-contracts.workspace = true
 qmp-adapters.workspace = true
+qmp-storage.workspace = true
+regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

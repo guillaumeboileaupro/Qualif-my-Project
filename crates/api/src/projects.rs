@@ -21,17 +21,16 @@ use qmp_contracts::{
         SubmitDocumentsRequest, SubmitDocumentsResponse,
     },
     gateway::{
-        GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayOutcome,
-        GatewayRequest, GatewayResult, SnapshotManifest,
+        GatewayErrorCode, GatewayOperation, GatewayOutcome, GatewayResult, SnapshotManifest,
     },
 };
 use qmp_domain::{CommitSha, DocumentKind, Provenance};
-use qmp_gateway::client::{self, ClientError};
+use qmp_gateway::client::ClientError;
 use qmp_storage::{NewDocument, StorageError, VersionId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{AppState, Failure, validation};
+use crate::{AppState, Failure, execution::exchange, validation};
 
 /// Natures attendues d'un référentiel complet (F02).
 const EXPECTED_KINDS: [DocumentKind; 4] = [
@@ -86,7 +85,7 @@ fn gateway_failure(code: GatewayErrorCode) -> Failure {
             ErrorCode::GatewayUnavailable,
             "passerelle : delai depasse, reessayer",
         ),
-        // Codes du runner : aucune opération de conteneur n'est appelée par l'API avant T10.
+        // Codes du runner : les opérations de conteneur passent par le moteur (`execution`).
         GatewayErrorCode::InvalidRequest
         | GatewayErrorCode::Unsupported
         | GatewayErrorCode::ImageNotAllowed
@@ -107,20 +106,9 @@ async fn gateway_call(
     operation: GatewayOperation,
 ) -> Result<GatewayResult, Failure> {
     let socket = state.config.gateway_socket.clone();
-    let request = GatewayRequest {
-        protocol_version: GATEWAY_PROTOCOL_VERSION,
-        operation,
-    };
-    let response = tokio::task::spawn_blocking(move || {
-        client::call(&socket, &request, Duration::from_mins(15))
-    })
-    .await
-    .map_err(|_| internal())?;
-    match response {
-        Ok(response) => match response.outcome {
-            GatewayOutcome::Ok { result } => Ok(result),
-            GatewayOutcome::Error { code, .. } => Err(gateway_failure(code)),
-        },
+    match exchange(socket, operation, Duration::from_mins(15)).await {
+        Ok(GatewayOutcome::Ok { result }) => Ok(result),
+        Ok(GatewayOutcome::Error { code, .. }) => Err(gateway_failure(code)),
         Err(ClientError::Unavailable(kind)) => {
             tracing::warn!(?kind, "passerelle injoignable");
             Err(Failure::new(

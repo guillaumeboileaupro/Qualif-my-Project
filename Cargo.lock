@@ -1222,10 +1222,12 @@ dependencies = [
  "axum",
  "http-body-util",
  "jsonschema",
+ "qmp-adapters",
  "qmp-contracts",
  "qmp-domain",
  "qmp-engine",
  "qmp-gateway",
+ "qmp-runner",
  "qmp-storage",
  "serde",
  "serde_json",
@@ -1276,9 +1278,15 @@ dependencies = [
  "qmp-adapters",
  "qmp-contracts",
  "qmp-domain",
+ "qmp-storage",
+ "regex",
+ "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

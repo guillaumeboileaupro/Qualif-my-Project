@@ -30,6 +30,23 @@ function projectStatus(path) {
 
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
 
+// Ressources du conteneur, lues dans son cgroup.
+function usage() {
+  const read = (name) => {
+    try {
+      return fs.readFileSync("/sys/fs/cgroup/" + name, "ascii");
+    } catch {
+      return "";
+    }
+  };
+  const cpu = read("cpu.stat").match(/^usage_usec (\d+)$/m);
+  const peak = read("memory.peak").match(/^(\d+)\s*$/);
+  return {
+    cpu_ms: cpu ? Math.floor(Number(cpu[1]) / 1000) : null,
+    memory_peak_bytes: peak ? Number(peak[1]) : null,
+  };
+}
+
 // Script `test` présent et différent de celui que `npm init` génère.
 function hasTest(packageJson) {
   const pkg = loadJson(packageJson);
@@ -48,6 +65,7 @@ function test(rc, packageJson, coverage, statusFile) {
     exit_code: rc,
     has_test_script: hasTest(packageJson),
     project_deps: projectStatus(statusFile),
+    usage: usage(),
     coverage: null,
   };
   const data = loadJson(coverage);

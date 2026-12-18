@@ -12,14 +12,18 @@
 
 mod detect;
 pub mod node;
-pub mod observation;
 pub mod python;
 mod registry;
 pub mod rust;
 mod summary;
 
+pub use qmp_contracts::observation;
+
 pub use detect::{Detection, EXCLUDED_DIRS, detect};
 pub use registry::{AdapterSpec, REGISTRY, adapter_for, downloads_for, tool_version};
+
+use observation::Observation;
+use qmp_contracts::{gateway::RunReport, plan::Tool};
 
 /// Registre figé des étapes des adaptateurs, pour la passerelle.
 #[must_use]
@@ -32,3 +36,39 @@ pub fn step_registry() -> qmp_runner::StepRegistry {
             reg.with(&id, step)
         })
 }
+
+/// Étape qui produit l'observation d'un outil.
+#[must_use]
+pub const fn step_for(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Pytest => python::TEST,
+        Tool::PipAudit => python::AUDIT,
+        Tool::Bandit => python::BANDIT,
+        Tool::NpmTest => node::TEST,
+        Tool::NpmAudit => node::AUDIT,
+        Tool::CargoTest => rust::TEST,
+        Tool::CargoAudit => rust::AUDIT,
+    }
+}
+
+/// Étape de préparation dont dépend l'étape d'un outil.
+#[must_use]
+pub const fn prepare_step_for(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Pytest | Tool::PipAudit | Tool::Bandit => python::PREPARE,
+        Tool::NpmTest | Tool::NpmAudit => node::PREPARE,
+        Tool::CargoTest | Tool::CargoAudit => rust::PREPARE,
+    }
+}
+
+/// Normalise le rapport de l'étape d'un outil.
+#[must_use]
+pub fn normalize(tool: Tool, report: &RunReport) -> Observation {
+    match tool {
+        Tool::Pytest | Tool::PipAudit | Tool::Bandit => python::normalize(tool, report),
+        Tool::NpmTest | Tool::NpmAudit => node::normalize(tool, report),
+        Tool::CargoTest | Tool::CargoAudit => rust::normalize(tool, report),
+    }
+}
+
+pub use summary::prepared;

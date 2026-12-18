@@ -9,6 +9,7 @@ use std::{
 use qmp_contracts::{
     api::{CampaignId, CampaignScope, ProjectId, ProjectSource},
     gateway::{ArtifactRef, StepId},
+    result::{BudgetUse, CampaignResult, Limit, StatusCounts},
 };
 use qmp_domain::{CampaignState, CommitSha, RepoSlug};
 use qmp_storage::{PurgeOptions, Replay, StepDecision, StepStatus, Storage, StorageError};
@@ -135,7 +136,7 @@ async fn open_applies_migrations_once_and_reopens() {
             .fetch_all(&mut conn)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied, vec![1, 2, 3]);
+    assert_eq!(applied, vec![1, 2, 3, 4]);
     let mode = fs::metadata(dir.path())
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions()
@@ -986,4 +987,114 @@ async fn purge_keeps_artifacts_still_referenced_by_documents_or_snapshots() {
     assert_eq!(report.removed_artifacts, vec![manifest]);
     assert!(storage.artifacts().verify(&shared).is_ok());
     assert!(storage.artifacts().verify(&snapshot).is_ok());
+}
+
+// --- Résultats (T10) ---
+
+fn result_of(campaign: CampaignId) -> CampaignResult {
+    CampaignResult {
+        campaign_id: campaign,
+        commit_sha: CommitSha::try_from(SHA.to_owned()).unwrap_or_else(|e| panic!("{e}")),
+        plan_sha256: ArtifactRef::try_from("0".repeat(64)).unwrap_or_else(|e| panic!("{e}")),
+        controls_summary: StatusCounts::default(),
+        requirements_summary: StatusCounts::default(),
+        controls: Vec::new(),
+        requirements: Vec::new(),
+        unverified: Vec::new(),
+        limits: vec![Limit::NotACertification],
+        budget: BudgetUse {
+            allowed_seconds: 60,
+            used_seconds: 1,
+            exhausted: false,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_result_completes_a_running_campaign_once_and_is_purged_with_it() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let campaign = running_campaign(&storage).await;
+    let result = result_of(campaign);
+    assert_eq!(storage.campaign_result(campaign).await.ok(), Some(None));
+    let digest = storage
+        .complete_campaign(campaign, &result)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        storage.campaign(campaign).await.ok().map(|c| c.state),
+        Some(CampaignState::Completed)
+    );
+    assert_eq!(
+        storage.campaign_result(campaign).await.ok(),
+        Some(Some(result.clone()))
+    );
+    assert!(
+        storage.complete_campaign(campaign, &result).await.is_err(),
+        "un seul resultat par campagne"
+    );
+    let manifest = put(&storage, campaign, b"manifeste").await;
+    storage
+        .record_verified_export(campaign, &manifest)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage
+        .purge_campaign(campaign, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(storage.campaign_result(campaign).await.ok(), Some(None));
+    assert!(!object_path(dir.path(), &digest).exists());
+}
+
+#[tokio::test]
+async fn a_cancelled_campaign_receives_no_result() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let campaign = running_campaign(&storage).await;
+    storage
+        .transition_campaign(campaign, CampaignState::Cancelled)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Erreurs que le moteur reconnaît comme une annulation, et non comme un échec interne.
+    let refused = storage
+        .complete_campaign(campaign, &result_of(campaign))
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(StorageError::WrongState { .. } | StorageError::CampaignClosed(_))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(storage.campaign_result(campaign).await.ok(), Some(None));
+}
+
+#[tokio::test]
+async fn only_running_campaigns_are_paused_after_a_restart() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let (interrupted, cancelled) = (
+        running_campaign(&storage).await,
+        running_campaign(&storage).await,
+    );
+    storage
+        .transition_campaign(cancelled, CampaignState::Cancelled)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    storage.close().await;
+    let storage = open(dir.path()).await;
+    assert_eq!(
+        storage.pause_interrupted().await.ok(),
+        Some(vec![interrupted])
+    );
+    assert_eq!(storage.pause_interrupted().await.ok(), Some(Vec::new()));
+    for (id, expected) in [
+        (interrupted, CampaignState::Paused),
+        (cancelled, CampaignState::Cancelled),
+    ] {
+        assert_eq!(
+            storage.campaign(id).await.ok().map(|c| c.state),
+            Some(expected)
+        );
+    }
 }

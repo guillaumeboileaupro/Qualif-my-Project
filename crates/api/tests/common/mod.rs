@@ -3,10 +3,11 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -56,7 +57,7 @@ pub fn commit(dir: &Path, files: &[(&str, &str)]) -> String {
 }
 
 pub struct Env {
-    pub _tmp: TempDir,
+    pub tmp: TempDir,
     pub app: Router,
     pub repo: PathBuf,
     pub outside: PathBuf,
@@ -64,7 +65,13 @@ pub struct Env {
 }
 
 /// Dépôt local sous une racine autorisée, passerelle sur un socket privé, API branchée dessus.
+/// La passerelle n'a pas de moteur de conteneurs : une campagne lancée se met en pause.
 pub async fn env(gateway_running: bool) -> Env {
+    env_with(gateway_running, None).await
+}
+
+/// Comme [`env`], avec un moteur de conteneurs et les étapes des adaptateurs.
+pub async fn env_with(gateway_running: bool, runner: Option<qmp_runner::Runner>) -> Env {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let base = fs::canonicalize(tmp.path()).unwrap_or_else(|e| panic!("{e}"));
     let root = base.join("repos");
@@ -84,31 +91,63 @@ pub async fn env(gateway_running: bool) -> Env {
     if gateway_running {
         let ops = GitOps::new(GitConfig::new(base.join("gateway"), vec![root.clone()]))
             .unwrap_or_else(|e| panic!("{e}"));
+        let mut gateway = qmp_gateway::Gateway::new(ops);
+        if let Some(runner) = runner {
+            gateway = gateway.with_runner(runner, qmp_adapters::step_registry());
+        }
         let listener = server::bind(&socket).unwrap_or_else(|e| panic!("{e}"));
         // Fil détaché : il se termine avec le processus de test.
         std::thread::spawn(move || {
-            let _ = server::serve(&listener, &qmp_gateway::Gateway::new(ops));
+            let _ = server::serve(&listener, &gateway);
         });
     }
     let storage = qmp_storage::Storage::open(&base.join("data"))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let storage = Arc::new(storage);
-    let app = router(
-        ApiConfig {
-            token: ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}")),
-            allowed_origins: Vec::new(),
-            gateway_socket: socket,
-        },
-        storage.clone(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let app = api(socket, storage.clone());
     Env {
-        _tmp: tmp,
+        tmp,
         app,
         repo,
         outside,
         storage,
+    }
+}
+
+pub fn api(gateway_socket: PathBuf, storage: Arc<qmp_storage::Storage>) -> Router {
+    router(
+        ApiConfig {
+            token: ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}")),
+            allowed_origins: Vec::new(),
+            gateway_socket,
+        },
+        storage,
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Même stockage, derrière une passerelle qui ne répond jamais : les campagnes lancées restent en
+/// cours tant que l'écoute renvoyée est ouverte.
+pub fn silent_gateway(env: &mut Env) -> UnixListener {
+    let socket = env.tmp.path().join("silent.sock");
+    let listener = UnixListener::bind(&socket).unwrap_or_else(|e| panic!("{e}"));
+    env.app = api(socket, env.storage.clone());
+    listener
+}
+
+/// Attend que la campagne quitte l'état `running`.
+pub async fn settled(env: &Env, id: &str, limit: Duration) -> String {
+    let start = Instant::now();
+    loop {
+        let (status, body) = get(&env.app, &format!("/v1/campaigns/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let state = body["state"].as_str().unwrap_or_default().to_owned();
+        if state != "running" {
+            return state;
+        }
+        assert!(start.elapsed() < limit, "campagne toujours en cours");
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 

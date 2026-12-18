@@ -3,10 +3,10 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::http::StatusCode;
-use common::{Env, assert_valid, commit, env, get, post, register};
-use qmp_contracts::api::CampaignId;
-use qmp_domain::CampaignState;
+use common::{Env, assert_valid, commit, env, get, post, register, settled, silent_gateway};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -138,8 +138,10 @@ async fn invalid_scope_and_missing_consent_are_refused_before_any_campaign_exist
 
 #[tokio::test]
 async fn only_the_exact_plan_read_can_be_approved_once() {
-    let env = env(true).await;
+    let mut env = env(true).await;
     let (project, sha) = mixed_project(&env).await;
+    // Instantané déjà pris : seule l'exécution attend une réponse.
+    let _silent = silent_gateway(&mut env);
     let (_, campaign) = create(
         &env,
         &json!({"project_id": project, "commit_sha": sha,
@@ -200,15 +202,9 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
     .await;
     let (status, _) = approve(&env, &campaign, &campaign["planning"]["sha256"]).await;
     assert_eq!(status, StatusCode::OK);
-    let id = CampaignId(
-        Uuid::parse_str(campaign["id"].as_str().unwrap_or_default())
-            .unwrap_or_else(|e| panic!("{e}")),
-    );
-    // Pause (quota, interruption) : posée par le moteur, simulée ici.
-    env.storage
-        .transition_campaign(id, CampaignState::Paused)
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
+    // Pas de moteur de conteneurs derrière la passerelle : le moteur met la campagne en pause.
+    let id = campaign["id"].as_str().unwrap_or_default();
+    assert_eq!(settled(&env, id, Duration::from_secs(30)).await, "paused");
 
     // Révision qui ajoute Ollama et un composant : permissions élargies, nommées.
     let (status, revised) = post(
@@ -239,6 +235,42 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
 }
 
 #[tokio::test]
+async fn a_running_campaign_can_be_cancelled_and_never_yields_results() {
+    let mut env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let silent = silent_gateway(&mut env);
+    let (_, campaign) = create(
+        &env,
+        &json!({"project_id": project, "commit_sha": sha, "scope": {"mode": "automatic"}}),
+    )
+    .await;
+    let conflict = (StatusCode::CONFLICT, json!("invalid_state"));
+    // Pas encore approuvée : rien à annuler, aucun résultat.
+    let (status, body) = post(&env.app, &uri(&campaign, "cancel"), &json!({})).await;
+    assert_eq!((status, body["code"].clone()), conflict);
+    let (status, body) = get(&env.app, &uri(&campaign, "results")).await;
+    assert_eq!((status, body["code"].clone()), conflict);
+
+    let (status, _) = approve(&env, &campaign, &campaign["planning"]["sha256"]).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = post(&env.app, &uri(&campaign, "cancel"), &json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_valid("campaign", &body);
+    assert_eq!(body["state"], "cancelled");
+    // L'exécution en attente échoue ensuite : la campagne reste annulée.
+    drop(silent);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, body) = get(&env.app, &uri(&campaign, "")).await;
+    assert_eq!(body["state"], "cancelled");
+    for action in ["cancel", "resume"] {
+        let (status, body) = post(&env.app, &uri(&campaign, action), &json!({})).await;
+        assert_eq!((status, body["code"].clone()), conflict, "{action}");
+    }
+    let (status, body) = get(&env.app, &uri(&campaign, "results")).await;
+    assert_eq!((status, body["code"].clone()), conflict);
+}
+
+#[tokio::test]
 async fn unknown_campaigns_are_not_found() {
     let env = env(true).await;
     let missing = json!({"id": Uuid::new_v4()});
@@ -246,6 +278,10 @@ async fn unknown_campaigns_are_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = approve(&env, &missing, &json!("a".repeat(64))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = post(&env.app, &uri(&missing, "resume"), &json!({})).await;
+    for action in ["resume", "cancel"] {
+        let (status, _) = post(&env.app, &uri(&missing, action), &json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{action}");
+    }
+    let (status, _) = get(&env.app, &uri(&missing, "results")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

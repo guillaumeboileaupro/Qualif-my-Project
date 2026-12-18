@@ -3,10 +3,11 @@
 //! Garde-fous en place dès T02 (SECURITY.md) : jeton local comparé en temps constant,
 //! refus des origines navigateur non autorisées, limite de taille, `Content-Type` JSON obligatoire,
 //! validation JSON Schema puis typage strict, erreurs sans écho du contenu reçu.
-//! Annulation, export et suppression de campagne répondent `501 not_implemented` jusqu'à T06-T14.
+//! Export et suppression de campagne répondent `501 not_implemented` jusqu'à T14.
 
 mod campaigns;
 mod error;
+mod execution;
 mod projects;
 mod validation;
 
@@ -72,15 +73,22 @@ pub struct ApiConfig {
 pub struct AppState {
     pub config: ApiConfig,
     pub storage: Arc<qmp_storage::Storage>,
+    executions: execution::Executions,
 }
 
-/// Construit le routeur de l'API.
+/// Construit le routeur de l'API. À appeler dans un runtime Tokio : les campagnes approuvées
+/// s'exécutent en arrière-plan. Au démarrage du processus, appeler d'abord
+/// [`qmp_storage::Storage::pause_interrupted`] : une campagne interrompue redevient reprenable.
 ///
 /// # Errors
 /// Un schéma publié ne compile pas : l'API refuse de démarrer plutôt que de répondre 500.
 pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<Router, String> {
     validation::ensure_ready()?;
-    let state = Arc::new(AppState { config, storage });
+    let state = Arc::new(AppState {
+        config,
+        storage,
+        executions: execution::Executions::default(),
+    });
     let protected = Router::new()
         .route("/v1/projects", post(projects::register_project))
         .route(
@@ -95,7 +103,8 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
         .route("/v1/campaigns/{id}/plan", post(campaigns::revise))
         .route("/v1/campaigns/{id}/approve", post(campaigns::approve))
         .route("/v1/campaigns/{id}/resume", post(campaigns::resume))
-        .route("/v1/campaigns/{id}/cancel", post(campaign_op))
+        .route("/v1/campaigns/{id}/cancel", post(campaigns::cancel))
+        .route("/v1/campaigns/{id}/results", get(campaigns::results))
         .route("/v1/campaigns/{id}/export", get(campaign_op))
         .fallback(|| async {
             Failure::new(
@@ -178,5 +187,5 @@ async fn campaign_op(Path(id): Path<String>) -> Failure {
             "campagne inconnue",
         );
     }
-    not_implemented("T06-T14")
+    not_implemented("T14")
 }

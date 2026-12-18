@@ -141,6 +141,10 @@ impl Storage {
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM campaign_results WHERE campaign_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM artifact_owners WHERE campaign_id = ?")
             .bind(&id)
             .execute(&mut *tx)

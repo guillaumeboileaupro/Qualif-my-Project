@@ -41,7 +41,7 @@ jobs:
         run: docker pull node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
       - name: Image Rust épinglée (qualification de l'adaptateur Rust, T09)
         run: docker pull rust@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539
-      - name: Tests (dont contrats, fixtures, isolation Docker réelle et qualification Python, JS/TS et Rust)
+      - name: Tests (dont contrats, fixtures, isolation Docker réelle, qualification des adaptateurs et campagne de bout en bout)
         env:
           # Sans Docker ou sans l'image, les tests d'isolation échouent au lieu d'être ignorés.
           QMP_REQUIRE_DOCKER: "1"
