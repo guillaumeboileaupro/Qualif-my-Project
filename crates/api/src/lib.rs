@@ -66,6 +66,9 @@ pub struct ApiConfig {
     pub allowed_origins: Vec<HeaderValue>,
     /// Socket Unix de la passerelle hôte (`qmp-gateway`).
     pub gateway_socket: std::path::PathBuf,
+    /// Serveur Ollama local et modèle, pour l'analyse IA consultative (T11). Absent : seules les
+    /// campagnes sans fournisseur IA obtiennent une analyse complète.
+    pub ollama: Option<qmp_ai::ollama::Ollama>,
 }
 
 /// État partagé des requêtes.

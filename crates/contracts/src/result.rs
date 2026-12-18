@@ -12,7 +12,7 @@ use crate::{
     api::CampaignId,
     gateway::{ArtifactRef, GatewayErrorCode},
     observation::{Coverage, Finding, NotRunReason, TestCounts, Usage},
-    plan::{ComponentRoot, Language, Tool, UnverifiedTechnology},
+    plan::{AiProvider, ComponentRoot, Language, Tool, UnverifiedTechnology},
 };
 
 /// Priorité par risque, du plus faible au plus fort.
@@ -208,6 +208,10 @@ pub enum Limit {
     DuplicateRequirement { id: String },
     /// Les tests de cet outil ne sont pas nommés dans son rapport : aucun lien avec les exigences.
     TestsNotNamed { tool: Tool },
+    /// Avis IA consultatifs : ils ne modifient aucun statut et peuvent se tromper.
+    AiAdvisoryOnly,
+    /// Analyse IA suspendue avant la fin : contrôles à anomalies non examinés.
+    AiSuspended { unreviewed: u32 },
 }
 
 /// Nombre d'éléments par statut.
@@ -248,6 +252,96 @@ pub struct BudgetUse {
     pub exhausted: bool,
 }
 
+/// Avis d'un fournisseur IA sur les anomalies d'un contrôle (F08). Données non fiables : jamais
+/// exécutées, jamais utilisées pour changer un statut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AiOpinion {
+    /// Les anomalies semblent réelles.
+    LikelyReal,
+    /// Les anomalies semblent des faux positifs ; à confirmer par une preuve objective.
+    LikelyFalsePositive,
+    Undetermined,
+}
+
+/// Réponse d'un fournisseur, validée par le schéma de sortie demandé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiAnswer {
+    pub opinion: AiOpinion,
+    /// Raisonnement résumé.
+    pub rationale: String,
+    /// Vérification objective proposée pour trancher.
+    pub next_check: String,
+}
+
+/// Avis rendu par un fournisseur, avec sa preuve (prompt envoyé et réponse).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiVerdict {
+    pub provider: AiProvider,
+    /// Modèle exact (nom et empreinte pour Ollama).
+    pub model: String,
+    pub answer: AiAnswer,
+    /// Réponse reprise du cache (même SHA, même contexte, même modèle).
+    pub cached: bool,
+    pub evidence: ArtifactRef,
+}
+
+/// Avis IA sur un contrôle, et confrontation éventuelle par un second fournisseur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiAssessment {
+    /// Contrôle examiné ([`ControlResult::id`]).
+    pub control: String,
+    pub primary: AiVerdict,
+    /// Second avis, demandé pour un risque élevé ou une anomalie jugée fausse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confrontation: Option<AiVerdict>,
+    /// Les deux avis divergent : examen humain nécessaire.
+    pub divergent: bool,
+}
+
+/// Échec d'un fournisseur IA pendant la campagne.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AiFailure {
+    /// Fournisseur non pris en charge par cette version (CLI cloud : décision D1 non confirmée).
+    NotSupported,
+    /// Fournisseur injoignable, modèle absent ou délai dépassé.
+    Unavailable,
+    /// Quota de l'abonnement épuisé.
+    QuotaExhausted,
+    /// Réponse non conforme au schéma demandé.
+    InvalidOutput,
+}
+
+/// Fournisseur écarté ou en échec, et pourquoi.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct AiProviderIssue {
+    pub provider: AiProvider,
+    pub failure: AiFailure,
+}
+
+/// Analyse IA consultative de la campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AiReview {
+    /// Par risque décroissant des contrôles.
+    pub assessments: Vec<AiAssessment>,
+    /// Contrôles à anomalies non examinés (fournisseurs épuisés, budget ou limite d'appels).
+    pub unreviewed: Vec<String>,
+    pub provider_issues: Vec<AiProviderIssue>,
+    /// Appels réellement adressés aux fournisseurs, reprises comprises.
+    pub calls: u32,
+    pub cache_hits: u32,
+}
+
 /// Résultat complet d'une campagne.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -265,4 +359,7 @@ pub struct CampaignResult {
     pub unverified: Vec<UnverifiedTechnology>,
     pub limits: Vec<Limit>,
     pub budget: BudgetUse,
+    /// Présente si le plan approuvé autorise au moins un fournisseur IA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<AiReview>,
 }

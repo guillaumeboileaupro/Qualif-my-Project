@@ -28,6 +28,7 @@ qmp-gateway = { path = "crates/gateway" }
 qmp-adapters = { path = "crates/adapters" }
 qmp-engine = { path = "crates/engine" }
 qmp-runner = { path = "crates/runner" }
+qmp-ai = { path = "crates/ai" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net"] }
 serde = { version = "=1.0.230", features = ["derive"] }

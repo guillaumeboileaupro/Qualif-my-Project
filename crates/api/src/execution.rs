@@ -112,7 +112,10 @@ pub(crate) fn launch(state: &Arc<AppState>, id: CampaignId) {
             let Some(claim) = state.executions.claim(id) else {
                 return;
             };
-            match execute(&state.storage, &host, id).await {
+            let advisors = qmp_ai::LocalAdvisors {
+                ollama: state.config.ollama.clone(),
+            };
+            match execute(&state.storage, &host, &advisors, id).await {
                 Ok(end) => tracing::info!(campaign = %id.0, ?end, "execution terminee"),
                 Err(error) => {
                     tracing::error!(campaign = %id.0, %error, "execution en echec");

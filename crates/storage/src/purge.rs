@@ -145,6 +145,11 @@ impl Storage {
             .bind(&id)
             .execute(&mut *tx)
             .await?;
+        // Avis IA produits par la campagne : prompts tirés de ses résultats.
+        sqlx::query("DELETE FROM ai_cache WHERE campaign_id = ?")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM artifact_owners WHERE campaign_id = ?")
             .bind(&id)
             .execute(&mut *tx)

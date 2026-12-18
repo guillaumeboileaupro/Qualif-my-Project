@@ -136,7 +136,7 @@ async fn open_applies_migrations_once_and_reopens() {
             .fetch_all(&mut conn)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied, vec![1, 2, 3, 4]);
+    assert_eq!(applied, vec![1, 2, 3, 4, 5]);
     let mode = fs::metadata(dir.path())
         .unwrap_or_else(|e| panic!("{e}"))
         .permissions()
@@ -1007,6 +1007,7 @@ fn result_of(campaign: CampaignId) -> CampaignResult {
             used_seconds: 1,
             exhausted: false,
         },
+        ai: None,
     }
 }
 
@@ -1097,4 +1098,62 @@ async fn only_running_campaigns_are_paused_after_a_restart() {
             Some(expected)
         );
     }
+}
+
+// --- Cache des avis IA (T11) ---
+
+#[tokio::test]
+async fn ai_cache_entries_are_shared_verified_and_purged_with_their_campaign() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let key = "c".repeat(64);
+    let (owner, proof, manifest) = exported_campaign(&storage, b"preuve").await;
+    let _ = (proof, manifest);
+    assert_eq!(storage.ai_cached(&key).await.ok(), Some(None));
+    // Entrée créée par une autre campagne, encore en cours, puis réutilisée.
+    let writer = running_campaign(&storage).await;
+    let record = put(&storage, writer, b"{\"answer\":1}").await;
+    storage
+        .remember_ai(writer, &key, &record)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Une clé déjà présente est conservée.
+    let other = put(&storage, writer, b"{\"answer\":2}").await;
+    storage
+        .remember_ai(writer, &key, &other)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        storage.ai_cached(&key).await.ok(),
+        Some(Some(b"{\"answer\":1}".to_vec()))
+    );
+    assert!(storage.remember_ai(writer, "court", &record).await.is_err());
+    // Artefact altéré : absence de cache, l'appel sera refait.
+    fs::write(object_path(dir.path(), &record), b"altere").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(storage.ai_cached(&key).await.ok(), Some(None));
+    fs::write(object_path(dir.path(), &record), b"{\"answer\":1}")
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Purger une autre campagne ne touche pas au cache.
+    storage
+        .purge_campaign(owner, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(storage.ai_cached(&key).await, Ok(Some(_))));
+    // Purger la campagne qui l'a produit le supprime, avec son artefact.
+    storage
+        .transition_campaign(writer, CampaignState::Completed)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let manifest = put(&storage, writer, b"manifeste ia").await;
+    storage
+        .record_verified_export(writer, &manifest)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = storage
+        .purge_campaign(writer, PurgeOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.removed_artifacts.contains(&record));
+    assert_eq!(storage.ai_cached(&key).await.ok(), Some(None));
+    assert!(!object_path(dir.path(), &record).exists());
 }
