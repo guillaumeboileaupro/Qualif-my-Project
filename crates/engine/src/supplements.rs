@@ -3,8 +3,8 @@
 //! Un lot est validé contre le plan et l'instantané, puis ajouté au plan, qui doit être approuvé à
 //! nouveau. Il n'est jamais écrit dans le dépôt : la passerelle le pose sur la copie jetable de
 //! l'étape de test. Règles :
-//! - outil de test dont les tests sont nommés : `pytest` (fichiers `.py`) ou `cargo test`
-//!   (fichiers `.rs` sous `tests/` du composant) ; `npm test` ne nomme pas ses tests ;
+//! - outil dont chaque test se rattache à son fichier : `pytest` (fichiers `.py`). `cargo test`
+//!   ne dit pas de quel fichier vient un test, `npm test` ne nomme pas ses tests : refusés ;
 //! - contrôle fonctionnel prévu pour ce composant et cet outil ;
 //! - fichiers nouveaux uniquement, dans le composant : un lot ne remplace ni ne masque aucun
 //!   fichier du dépôt, et ne peut donc pas affaiblir un test existant ;
@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 /// Lot refusé.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SupplementError {
-    #[error("outil sans tests nommes : seuls pytest et cargo test sont pris en charge")]
+    #[error("outil sans provenance des tests par fichier : seul pytest est pris en charge")]
     UnsupportedTool,
     #[error("aucun controle fonctionnel prevu pour ce composant et cet outil")]
     NotPlanned,
@@ -69,9 +69,8 @@ fn extension(path: &str) -> Option<&str> {
 
 fn recognized(tool: Tool, relative: &str) -> bool {
     match tool {
-        // Extensions exactes : celles que collectent pytest et cargo.
+        // Extension exacte : celle que collecte pytest.
         Tool::Pytest => extension(relative) == Some("py"),
-        Tool::CargoTest => relative.starts_with("tests/") && extension(relative) == Some("rs"),
         _ => false,
     }
 }
@@ -86,7 +85,7 @@ pub fn validate(
     request: &SupplementRequest,
 ) -> Result<Option<Validated>, SupplementError> {
     let (component, tool) = (&request.component, request.tool);
-    if !matches!(tool, Tool::Pytest | Tool::CargoTest) {
+    if tool != Tool::Pytest {
         return Err(SupplementError::UnsupportedTool);
     }
     let planned = plan.controls.iter().any(|c| {

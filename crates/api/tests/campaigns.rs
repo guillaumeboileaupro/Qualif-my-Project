@@ -267,6 +267,10 @@ async fn a_supplementary_batch_is_validated_kept_on_revision_and_approved_again(
         ),
         (
             json!({"component": ".", "tool": "cargo_test", "files": file("tests/it.rs")}),
+            "/tool",
+        ),
+        (
+            json!({"component": ".", "tool": "pytest", "files": file("tests/test_x.py")}),
             "/component",
         ),
     ] {

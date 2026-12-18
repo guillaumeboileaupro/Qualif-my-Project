@@ -35,7 +35,7 @@ Toutes les requêtes portent `Authorization: Bearer <jeton>` et `Content-Type: a
    - **Ne jamais approuver à la place de l'utilisateur.** L'approbation (`POST /v1/campaigns/{id}/approve` avec `{"plan_sha256":"<planning.sha256>"}`) appartient à l'utilisateur. Elle ne vaut que pour l'empreinte exacte du plan lu (`plan_mismatch` sinon).
    - Une révision (`POST /v1/campaigns/{id}/plan`) qui élargit les permissions (`planning.approval.widened`) exige une nouvelle approbation avant toute reprise (`approval_required`).
    - **Tests complémentaires indépendants (facultatif).** Avant l'approbation (ou pendant une pause), le skill peut proposer des tests écrits **à partir des exigences**, pas du code actuel, et les déposer par `POST /v1/campaigns/{id}/supplements` avec `{"component":".","tool":"pytest","files":[{"path":"tests/test_qmp_f03.py","content":"..."}]}`. Règles :
-     - outils : `pytest` (fichiers `.py`) ou `cargo_test` (fichiers `.rs` sous `tests/` du composant) ; `npm_test` est refusé ;
+     - outil : `pytest` seulement (fichiers `.py`) ; `cargo_test` et `npm_test` sont refusés, car leurs tests ne se rattachent pas à un fichier ;
      - fichiers **nouveaux** seulement, dans le composant, 20 au plus et 40 Kio en tout ; un fichier existant n'est jamais remplacé ;
      - nommer chaque test avec l'identifiant de l'exigence qu'il vérifie (`test_f03_...`) ;
      - un nouvel envoi remplace le lot du même composant et du même outil ; une liste vide le retire ;

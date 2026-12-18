@@ -1,5 +1,5 @@
 {
-  "component": "core",
-  "tool": "cargo_test",
+  "component": "api",
+  "tool": "pytest",
   "files": []
 }

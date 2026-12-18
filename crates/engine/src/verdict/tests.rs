@@ -441,8 +441,23 @@ fn batch_control(r: &CampaignResult) -> &ControlResult {
         .unwrap_or_else(|| panic!("controle S1 absent"))
 }
 
+/// Nom pytest d'un test existant ou du lot (`tests/test_new.py`).
+fn old(name: &str) -> String {
+    format!("tests.test_old::{name}")
+}
+
+fn new(name: &str) -> String {
+    format!("tests.test_new::{name}")
+}
+
+fn named(passed: &[String], failed: &[String]) -> Observation {
+    let p: Vec<&str> = passed.iter().map(String::as_str).collect();
+    let f: Vec<&str> = failed.iter().map(String::as_str).collect();
+    tests(&p, &f)
+}
+
 #[test]
-fn a_batch_is_judged_on_the_tests_it_adds_only() {
+fn a_batch_is_judged_on_the_tests_of_its_files_only() {
     let spec = "F01 : a\nF02 : b\nF03 : c\nF04 : d\n";
     let status = |r: &CampaignResult, id: &str| {
         r.requirements
@@ -451,10 +466,13 @@ fn a_batch_is_judged_on_the_tests_it_adds_only() {
             .map(|x| (x.status, x.reason))
     };
     // Suite existante : F02 échoue de façon reproductible.
-    let base = tests(&["test_f01"], &["test_f02"]);
+    let base = named(&[old("test_f01")], &[old("test_f02")]);
     let list = || vec![(Tool::Pytest, runs(base.clone(), Some(base.clone())))];
     // Avec le lot : F03 réussit, F04 échoue deux fois ; l'échec de F02 n'est pas imputé au lot.
-    let with = tests(&["test_f01", "test_f03"], &["test_f02", "test_f04"]);
+    let with = named(
+        &[old("test_f01"), new("test_f03")],
+        &[old("test_f02"), new("test_f04")],
+    );
     let r = judge_with(
         &with_batch(),
         list(),
@@ -471,7 +489,7 @@ fn a_batch_is_judged_on_the_tests_it_adds_only() {
         .iter()
         .map(|a| failed_name(&a.finding))
         .collect();
-    assert_eq!(failed, [Some("test_f04")]);
+    assert_eq!(failed, [Some(new("test_f04").as_str())]);
     assert_eq!(s.supplement, Some(sha256('e')));
     let t = s.tests.unwrap_or_else(|| panic!("comptes absents"));
     assert_eq!((t.total, t.passed, t.failed), (2, 1, 1));
@@ -502,8 +520,41 @@ fn a_batch_is_judged_on_the_tests_it_adds_only() {
 }
 
 #[test]
-fn a_batch_without_reference_run_or_collected_test_is_not_verified() {
-    let base = tests(&["test_f01"], &[]);
+fn a_batch_that_breaks_existing_tests_is_not_blamed_for_them() {
+    // F01 réussit sans le lot, échoue deux fois avec : la suite est perturbée par le lot.
+    let base = named(&[old("test_f01")], &[]);
+    let with = named(&[new("test_f05")], &[old("test_f01")]);
+    let r = judge_with(
+        &with_batch(),
+        vec![(Tool::Pytest, runs(base.clone(), Some(base)))],
+        Some(runs(with.clone(), Some(with))),
+        &[(Provenance::Documented, "F01 : a\n")],
+    );
+    let s = batch_control(&r);
+    assert_eq!(
+        (s.status, s.reason),
+        (ControlStatus::NonVerifie, VerdictReason::PartialAnalysis)
+    );
+    assert!(s.anomalies.is_empty(), "{:?}", s.anomalies);
+    let f01 = r.requirements.iter().find(|x| x.id == "F01");
+    assert!(f01.is_some_and(|x| x.traces.iter().all(|t| t.control != "S1")));
+    // Module existant dont le nom prolonge celui du lot : il n'en fait pas partie.
+    let near = "tests.test_newer::test_f06".to_owned();
+    let base = named(std::slice::from_ref(&near), &[]);
+    let with = named(&[new("test_f05")], &[near]);
+    let r = judge_with(
+        &with_batch(),
+        vec![(Tool::Pytest, runs(base.clone(), Some(base)))],
+        Some(runs(with.clone(), Some(with))),
+        &[],
+    );
+    assert!(batch_control(&r).anomalies.is_empty());
+    assert_eq!(batch_control(&r).reason, VerdictReason::PartialAnalysis);
+}
+
+#[test]
+fn a_batch_without_reference_run_or_executed_test_is_not_verified() {
+    let base = named(&[old("test_f01")], &[]);
     let same = || runs(base.clone(), None);
     let p = with_batch();
     // Rien de collecté : même suite avec ou sans le lot.
@@ -515,6 +566,28 @@ fn a_batch_without_reference_run_or_collected_test_is_not_verified() {
             VerdictReason::NoSupplementaryTest
         )
     );
+    // Tests ajoutés tous ignorés : collectés, jamais exécutés.
+    let mut skipped = base.clone();
+    skipped.tests = skipped.tests.map(|t| TestCounts {
+        total: t.total + 2,
+        skipped: t.skipped + 2,
+        ..t
+    });
+    let r = judge_with(
+        &p,
+        vec![(Tool::Pytest, same())],
+        Some(runs(skipped, None)),
+        &[],
+    );
+    assert_eq!(
+        (batch_control(&r).status, batch_control(&r).reason),
+        (
+            ControlStatus::NonVerifie,
+            VerdictReason::ToolNotRun {
+                cause: NotRunReason::NoTests
+            }
+        )
+    );
     // Sans exécution de référence.
     let r = judge_with(&p, Vec::new(), Some(same()), &[]);
     assert_eq!(batch_control(&r).reason, VerdictReason::PartialAnalysis);
@@ -522,7 +595,7 @@ fn a_batch_without_reference_run_or_collected_test_is_not_verified() {
     let r = judge_with(&p, vec![(Tool::Pytest, same())], None, &[]);
     assert_eq!(batch_control(&r).reason, VerdictReason::BudgetExhausted);
     // Tous les tests ajoutés réussissent.
-    let ok_batch = tests(&["test_f01", "test_f09"], &[]);
+    let ok_batch = named(&[old("test_f01"), new("test_f09")], &[]);
     let r = judge_with(
         &p,
         vec![(Tool::Pytest, same())],
@@ -536,8 +609,8 @@ fn a_batch_without_reference_run_or_collected_test_is_not_verified() {
     );
     assert!(s.justification.contains("1 test"), "{}", s.justification);
     // Échec ajouté non reproduit : à examiner.
-    let flaky = tests(&["test_f01"], &["test_f09"]);
-    let fixed = tests(&["test_f01", "test_f09"], &[]);
+    let flaky = named(&[old("test_f01")], &[new("test_f09")]);
+    let fixed = named(&[old("test_f01"), new("test_f09")], &[]);
     let r = judge_with(
         &p,
         vec![(Tool::Pytest, same())],

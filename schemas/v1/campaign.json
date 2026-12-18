@@ -593,7 +593,7 @@
           "$ref": "#/$defs/ArtifactRef"
         },
         "tool": {
-          "description": "Outil de test qui les exécute (`pytest` ou `cargo_test`).",
+          "description": "Outil de test qui les exécute (`pytest` en V1).",
           "$ref": "#/$defs/Tool"
         }
       },

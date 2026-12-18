@@ -1,13 +1,15 @@
 //! Verdict d'un lot de tests complémentaires (T12) : seuls les tests ajoutés sont jugés.
 //!
-//! L'outil exécute toute la suite, lot compris. Les tests ajoutés sont ceux de cette exécution
-//! absents de l'exécution sans le lot (même composant, même outil) : un échec déjà connu de la
-//! suite existante n'est jamais imputé au lot. Les comptes de tests sont des différences.
+//! L'outil exécute toute la suite, lot compris. Un test est attribué au lot par son fichier :
+//! pytest le nomme `module::test`, où le module est le chemin du fichier relatif au composant
+//! (`tests/test_x.py` donne `tests.test_x`). Un test existant n'est donc jamais imputé au lot ; si
+//! le lot change l'issue d'un test existant, l'analyse est partielle. Les comptes de tests sont des
+//! différences avec l'exécution sans le lot.
 
 use std::{collections::BTreeSet, iter::once};
 
 use qmp_contracts::{
-    observation::{FailureKind, Finding, TestCounts},
+    observation::{FailureKind, Finding, NotRunReason, TestCounts},
     plan::PlannedSupplement,
     result::{Anomaly, Confirmation, ControlResult, Risk, TracedOutcome, VerdictReason},
 };
@@ -37,7 +39,32 @@ fn failures_of(anomalies: &[Anomaly], kind: FailureKind) -> u32 {
     )
 }
 
-fn added(base: Option<&ToolRuns>, runs: &ToolRuns) -> Added {
+/// Modules pytest des fichiers du lot.
+fn modules(s: &PlannedSupplement) -> Vec<String> {
+    let component = s.component.as_str();
+    s.files
+        .iter()
+        .filter_map(|f| {
+            let path = f.as_str();
+            let relative = if component == "." {
+                path
+            } else {
+                path.strip_prefix(component)?.strip_prefix('/')?
+            };
+            Some(relative.strip_suffix(".py")?.replace('/', "."))
+        })
+        .collect()
+}
+
+/// Le test `name` vient-il d'un fichier du lot ?
+fn from_batch(modules: &[String], name: &str) -> bool {
+    modules.iter().any(|m| {
+        name.strip_prefix(m.as_str())
+            .is_some_and(|rest| rest.starts_with("::") || rest.starts_with('.'))
+    })
+}
+
+fn added(base: Option<&ToolRuns>, runs: &ToolRuns, modules: &[String]) -> Added {
     let missing = |reason| Added {
         verdict: Verdict::not_verified(reason),
         tests: None,
@@ -56,18 +83,20 @@ fn added(base: Option<&ToolRuns>, runs: &ToolRuns) -> Added {
         .chain(base_b)
         .flat_map(|o| o.findings.iter().filter_map(failed_name))
         .collect();
-    let known_passed: BTreeSet<&str> = once(base_a)
-        .chain(base_b)
-        .flat_map(|o| o.passed_tests.iter().map(String::as_str))
-        .collect();
-    let anomalies: Vec<Anomaly> = test_anomalies(a, b)
+    let all = test_anomalies(a, b);
+    // Test existant qui n'échouait pas sans le lot : le lot perturbe la suite.
+    let disturbed = all
+        .iter()
+        .filter_map(|x| failed_name(&x.finding))
+        .any(|n| !from_batch(modules, n) && !known_failed.contains(n));
+    let anomalies: Vec<Anomaly> = all
         .into_iter()
-        .filter(|x| failed_name(&x.finding).is_some_and(|n| !known_failed.contains(n)))
+        .filter(|x| failed_name(&x.finding).is_some_and(|n| from_batch(modules, n)))
         .collect();
     let passed: BTreeSet<String> = once(a)
         .chain(b)
         .flat_map(|o| &o.passed_tests)
-        .filter(|t| !known_passed.contains(t.as_str()) && !known_failed.contains(t.as_str()))
+        .filter(|t| from_batch(modules, t))
         .cloned()
         .collect();
     let tests = a.tests.zip(base_a.tests).map(|(with, without)| {
@@ -87,7 +116,9 @@ fn added(base: Option<&ToolRuns>, runs: &ToolRuns) -> Added {
     let reproduced = anomalies
         .iter()
         .any(|x| x.confirmation == Confirmation::Reproduced);
-    let (status, reason) = if reproduced {
+    let (status, reason) = if disturbed {
+        (ControlStatus::NonVerifie, VerdictReason::PartialAnalysis)
+    } else if reproduced {
         (ControlStatus::NonConforme, VerdictReason::ReproducedAnomaly)
     } else if b.is_some_and(|b| !same_results(a, b)) {
         (ControlStatus::NonVerifie, VerdictReason::UnstableResults)
@@ -100,6 +131,13 @@ fn added(base: Option<&ToolRuns>, runs: &ToolRuns) -> Added {
             Some(t) if t.total == 0 => (
                 ControlStatus::NonVerifie,
                 VerdictReason::NoSupplementaryTest,
+            ),
+            // Tests ajoutés collectés mais tous ignorés : rien n'a été vérifié.
+            Some(t) if t.passed == 0 => (
+                ControlStatus::NonVerifie,
+                VerdictReason::ToolNotRun {
+                    cause: NotRunReason::NoTests,
+                },
             ),
             Some(_) => (ControlStatus::Conforme, VerdictReason::NoAnomaly),
             None => (ControlStatus::NonVerifie, VerdictReason::PartialAnalysis),
@@ -134,7 +172,7 @@ pub(super) fn assess(
             tests: None,
             passed: BTreeSet::new(),
         },
-        |r| added(base, r),
+        |r| added(base, r, &modules(s)),
     );
     out.verdict
         .anomalies

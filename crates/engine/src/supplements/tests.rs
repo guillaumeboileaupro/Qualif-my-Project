@@ -45,6 +45,11 @@ fn repo() -> SnapshotManifest {
     ])
 }
 
+/// Composant Python seul, dans un sous-dossier.
+fn svc() -> SnapshotManifest {
+    manifest(&["svc/pyproject.toml", "svc/svc.py", "other/readme.txt"])
+}
+
 fn plan(m: &SnapshotManifest, axes: &[Axis]) -> CampaignPlan {
     let scope = CampaignScope::Custom {
         axes: AxisSet::try_from(axes.to_vec()).unwrap_or_else(|e| panic!("{e}")),
@@ -106,13 +111,10 @@ fn a_valid_batch_is_canonical_and_identified_by_its_digest() {
     let stored: Vec<OverlayFile> =
         serde_json::from_slice(&v.bytes).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(stored[1].content, "def test_f01(): pass\n");
-    // Rust : sous `tests/` du composant.
-    let r = request(
-        "core",
-        Tool::CargoTest,
-        &[("core/tests/f02.rs", "#[test] fn f02() {}")],
-    );
-    assert!(check(&m, &p, &r).is_some());
+    // Composant Python d'un sous-dossier.
+    let sub = svc();
+    let r = request("svc", Tool::Pytest, &[("svc/tests/test_f02.py", "")]);
+    assert!(check(&sub, &plan(&sub, &[Axis::Functional]), &r).is_some());
     // Liste vide : retrait.
     assert_eq!(check(&m, &p, &request(".", Tool::Pytest, &[])), None);
 }
@@ -131,6 +133,12 @@ fn unsupported_tools_and_unplanned_controls_are_refused() {
         (
             &functional,
             request(".", Tool::Bandit, &[("t.py", "")]),
+            SupplementError::UnsupportedTool,
+        ),
+        // Rust : rien ne relie un test à son fichier.
+        (
+            &functional,
+            request("core", Tool::CargoTest, &[("core/tests/f02.rs", "")]),
             SupplementError::UnsupportedTool,
         ),
         (
@@ -162,10 +170,6 @@ fn files_must_be_new_test_files_inside_the_component() {
         refused(".", Tool::Pytest, "tests/test_app.py"),
         exists("tests/test_app.py")
     );
-    assert_eq!(
-        refused("core", Tool::CargoTest, "core/tests/it.rs"),
-        exists("core/tests/it.rs")
-    );
     // Sous un fichier, ou à la place d'un dossier.
     assert_eq!(
         refused(".", Tool::Pytest, "app.py/test_x.py"),
@@ -178,18 +182,31 @@ fn files_must_be_new_test_files_inside_the_component() {
         exists("pkg.py")
     );
     // Hors du composant.
+    let sub = svc();
+    let sub_plan = plan(&sub, &[Axis::Functional]);
+    let in_svc = |path: &str| {
+        validate(
+            &sub_plan,
+            &sub,
+            &request("svc", Tool::Pytest, &[(path, "x")]),
+        )
+        .err()
+    };
+    assert_eq!(in_svc("svc/svc.py"), exists("svc/svc.py"));
     assert_eq!(
-        refused("core", Tool::CargoTest, "web/tests/x.rs"),
+        in_svc("other/test_x.py"),
         Some(SupplementError::OutsideComponent(
-            "web/tests/x.rs".to_owned()
+            "other/test_x.py".to_owned()
         ))
     );
-    // Non reconnu par l'outil : jamais de configuration ni de code hors des tests de Rust.
+    assert_eq!(
+        in_svc("svc/setup.cfg"),
+        Some(SupplementError::NotATestFile("svc/setup.cfg".to_owned()))
+    );
+    // Non reconnu par l'outil : jamais de configuration.
     for (component, tool, path) in [
         (".", Tool::Pytest, "pytest.ini"),
-        ("core", Tool::CargoTest, "core/src/extra.rs"),
-        ("core", Tool::CargoTest, "core/build.rs"),
-        ("core", Tool::CargoTest, "core/tests/data.txt"),
+        (".", Tool::Pytest, "tests/data.PY"),
     ] {
         assert_eq!(
             refused(component, tool, path),

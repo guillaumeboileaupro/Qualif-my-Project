@@ -338,7 +338,7 @@ pub enum Permission {
 #[serde(deny_unknown_fields)]
 pub struct PlannedSupplement {
     pub component: ComponentRoot,
-    /// Outil de test qui les exécute (`pytest` ou `cargo_test`).
+    /// Outil de test qui les exécute (`pytest` en V1).
     pub tool: Tool,
     /// Empreinte SHA-256 du lot (artefact de la campagne) : ce qui est approuvé.
     pub overlay: ArtifactRef,
