@@ -1,0 +1,150 @@
+{
+  "campaign_id": "6f1c1d9e-3c52-4a6a-9d7e-2f0f3f0f9a11",
+  "commit_sha": "460bbbb847ee2fdaa06fdfce7432c12e6a270383",
+  "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "controls_summary": {
+    "conforme": 0,
+    "non_conforme": 1,
+    "non_verifie": 1,
+    "non_applicable": 0
+  },
+  "requirements_summary": {
+    "conforme": 0,
+    "non_conforme": 1,
+    "non_verifie": 0,
+    "non_applicable": 0
+  },
+  "controls": [
+    {
+      "id": "C1",
+      "component": ".",
+      "axis": "functional",
+      "tool": "pytest",
+      "tool_version": "9.2.0",
+      "status": "non_conforme",
+      "reason": {
+        "code": "reproduced_anomaly"
+      },
+      "justification": "1 test en échec, reproduit par une seconde exécution.",
+      "risk": "high",
+      "tests": {
+        "total": 2,
+        "passed": 1,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0
+      },
+      "anomalies": [
+        {
+          "finding": {
+            "kind": "test_failure",
+            "test": "tests.test_calc::test_f02_sub",
+            "failure": "failure",
+            "message": "assert 4 == 2"
+          },
+          "risk": "high",
+          "confirmation": "reproduced"
+        }
+      ],
+      "anomalies_total": 1,
+      "evidence": [
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      ]
+    },
+    {
+      "id": "C2",
+      "component": ".",
+      "axis": "security",
+      "tool": "bandit",
+      "status": "non_verifie",
+      "reason": {
+        "code": "tool_not_run",
+        "cause": "timed_out"
+      },
+      "justification": "Délai dépassé.",
+      "risk": "medium",
+      "anomalies": [],
+      "anomalies_total": 0,
+      "evidence": [
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "F02",
+      "text": "soustraire",
+      "document": "SPECIFICATIONS.md",
+      "document_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "line": 4,
+      "provenance": "documented",
+      "status": "non_conforme",
+      "reason": {
+        "code": "linked_test_failed"
+      },
+      "justification": "Un test lié échoue.",
+      "risk": "high",
+      "traces": [
+        {
+          "control": "C1",
+          "test": "tests.test_calc::test_f02_sub",
+          "outcome": "failed"
+        }
+      ]
+    }
+  ],
+  "unverified": [],
+  "limits": [
+    {
+      "code": "not_a_certification"
+    },
+    {
+      "code": "dependencies_not_locked",
+      "component": "."
+    },
+    {
+      "code": "ai_advisory_only"
+    },
+    {
+      "code": "ai_suspended",
+      "unreviewed": 1
+    }
+  ],
+  "budget": {
+    "allowed_seconds": 3600,
+    "used_seconds": 42,
+    "exhausted": false
+  },
+  "ai": {
+    "assessments": [
+      {
+        "control": "C1",
+        "primary": {
+          "provider": "ollama",
+          "model": "qwen2.5-coder:7b@ab12",
+          "answer": {
+            "opinion": "likely_real",
+            "rationale": "L'assertion attend 2 pour sub(3, 1).",
+            "next_check": "Relire l'implémentation de sub."
+          },
+          "cached": false,
+          "evidence": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "divergent": false,
+        "status": "conforme"
+      }
+    ],
+    "unreviewed": [
+      "C2"
+    ],
+    "provider_issues": [
+      {
+        "provider": "codex",
+        "failure": "not_supported"
+      }
+    ],
+    "calls": 1,
+    "cache_hits": 0
+  }
+}

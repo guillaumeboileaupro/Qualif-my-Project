@@ -239,6 +239,8 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             let env_names = gateway.runner()?.pull(image)?;
             Ok(GatewayResult::RunnerPulled { env_names })
         }
+        // Décision D1 non confirmée : l'usage automatisé des CLI par abonnement n'est pas
+        // autorisé. Aucune CLI IA n'est lancée par la passerelle.
         GatewayOperation::AiInvoke { .. } => Err(Failure {
             code: GatewayErrorCode::Unsupported,
             message: "operation non disponible dans cette version".to_owned(),

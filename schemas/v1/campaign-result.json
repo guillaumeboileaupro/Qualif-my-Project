@@ -5,6 +5,17 @@
   "description": "Résultat complet d'une campagne.",
   "type": "object",
   "properties": {
+    "ai": {
+      "description": "Présente si le plan approuvé autorise au moins un fournisseur IA.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AiReview"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "budget": {
       "$ref": "#/$defs/BudgetUse"
     },
@@ -66,6 +77,216 @@
     "budget"
   ],
   "$defs": {
+    "AiAnswer": {
+      "description": "Réponse d'un fournisseur, validée par le schéma de sortie demandé.",
+      "type": "object",
+      "properties": {
+        "next_check": {
+          "description": "Vérification objective proposée pour trancher.",
+          "type": "string"
+        },
+        "opinion": {
+          "$ref": "#/$defs/AiOpinion"
+        },
+        "rationale": {
+          "description": "Raisonnement résumé.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "opinion",
+        "rationale",
+        "next_check"
+      ]
+    },
+    "AiAssessment": {
+      "description": "Avis IA sur un contrôle, et confrontation éventuelle par un second fournisseur.",
+      "type": "object",
+      "properties": {
+        "confrontation": {
+          "description": "Second avis, demandé pour un risque élevé ou une anomalie jugée fausse.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "control": {
+          "description": "Contrôle examiné ([`ControlResult::id`]).",
+          "type": "string"
+        },
+        "divergent": {
+          "description": "Les deux avis divergent : examen humain nécessaire.",
+          "type": "boolean"
+        },
+        "primary": {
+          "$ref": "#/$defs/AiVerdict"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "primary",
+        "divergent"
+      ]
+    },
+    "AiFailure": {
+      "description": "Échec d'un fournisseur IA pendant la campagne.",
+      "oneOf": [
+        {
+          "description": "Fournisseur non pris en charge par cette version (CLI cloud : décision D1 non confirmée).",
+          "type": "string",
+          "const": "not_supported"
+        },
+        {
+          "description": "Fournisseur prévu au plan mais non configuré (Ollama sans adresse ni modèle).",
+          "type": "string",
+          "const": "not_configured"
+        },
+        {
+          "description": "Fournisseur injoignable, modèle absent ou délai dépassé.",
+          "type": "string",
+          "const": "unavailable"
+        },
+        {
+          "description": "Quota de l'abonnement épuisé.",
+          "type": "string",
+          "const": "quota_exhausted"
+        },
+        {
+          "description": "Réponse non conforme au schéma demandé.",
+          "type": "string",
+          "const": "invalid_output"
+        }
+      ]
+    },
+    "AiOpinion": {
+      "description": "Avis d'un fournisseur IA sur les anomalies d'un contrôle (F08). Données non fiables : jamais\nexécutées, jamais utilisées pour changer un statut.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "undetermined"
+          ]
+        },
+        {
+          "description": "Les anomalies semblent réelles.",
+          "type": "string",
+          "const": "likely_real"
+        },
+        {
+          "description": "Les anomalies semblent des faux positifs ; à confirmer par une preuve objective.",
+          "type": "string",
+          "const": "likely_false_positive"
+        }
+      ]
+    },
+    "AiProvider": {
+      "description": "Fournisseur IA facultatif (F08). Claude Code et Codex reçoivent des données : ce sont des\nfournisseurs cloud. Ollama est local.",
+      "type": "string",
+      "enum": [
+        "claude_code",
+        "codex",
+        "ollama"
+      ]
+    },
+    "AiProviderIssue": {
+      "description": "Fournisseur écarté ou en échec, et pourquoi.",
+      "type": "object",
+      "properties": {
+        "failure": {
+          "$ref": "#/$defs/AiFailure"
+        },
+        "provider": {
+          "$ref": "#/$defs/AiProvider"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "failure"
+      ]
+    },
+    "AiReview": {
+      "description": "Analyse IA consultative de la campagne.",
+      "type": "object",
+      "properties": {
+        "assessments": {
+          "description": "Par risque décroissant des contrôles.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiAssessment"
+          }
+        },
+        "cache_hits": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "calls": {
+          "description": "Appels réellement adressés aux fournisseurs, reprises comprises.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "provider_issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiProviderIssue"
+          }
+        },
+        "unreviewed": {
+          "description": "Contrôles à anomalies non examinés (fournisseurs épuisés, budget ou limite d'appels).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "assessments",
+        "unreviewed",
+        "provider_issues",
+        "calls",
+        "cache_hits"
+      ]
+    },
+    "AiVerdict": {
+      "description": "Avis rendu par un fournisseur, avec sa preuve (prompt envoyé et réponse).",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/AiAnswer"
+        },
+        "cached": {
+          "description": "Réponse reprise du cache (même SHA, même contexte, même modèle).",
+          "type": "boolean"
+        },
+        "evidence": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "model": {
+          "description": "Modèle exact (nom et empreinte pour Ollama).",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/AiProvider"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "answer",
+        "cached",
+        "evidence"
+      ]
+    },
     "Anomaly": {
       "description": "Anomalie rapportée par un outil.",
       "type": "object",
@@ -731,6 +952,40 @@
           "required": [
             "code",
             "tool"
+          ]
+        },
+        {
+          "description": "Avis IA consultatifs : ils ne modifient aucun statut et peuvent se tromper.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "ai_advisory_only"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Analyse IA suspendue avant la fin : contrôles à anomalies non examinés.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "ai_suspended"
+            },
+            "unreviewed": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "unreviewed"
           ]
         }
       ]

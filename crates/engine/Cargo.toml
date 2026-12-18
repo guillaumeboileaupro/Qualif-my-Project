@@ -9,6 +9,7 @@ publish.workspace = true
 qmp-domain.workspace = true
 qmp-contracts.workspace = true
 qmp-adapters.workspace = true
+qmp-ai.workspace = true
 qmp-storage.workspace = true
 regex.workspace = true
 serde.workspace = true

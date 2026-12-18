@@ -5,6 +5,7 @@
 //! explicite et déterministe : même instantané, même demande, même plan octet pour octet, donc
 //! même empreinte. [`approval`] compare le plan courant au dernier plan approuvé.
 
+pub mod advice;
 pub mod execution;
 pub mod requirements;
 pub mod verdict;

@@ -67,11 +67,15 @@ pub struct Env {
 /// Dépôt local sous une racine autorisée, passerelle sur un socket privé, API branchée dessus.
 /// La passerelle n'a pas de moteur de conteneurs : une campagne lancée se met en pause.
 pub async fn env(gateway_running: bool) -> Env {
-    env_with(gateway_running, None).await
+    env_with(gateway_running, None, None).await
 }
 
 /// Comme [`env`], avec un moteur de conteneurs et les étapes des adaptateurs.
-pub async fn env_with(gateway_running: bool, runner: Option<qmp_runner::Runner>) -> Env {
+pub async fn env_with(
+    gateway_running: bool,
+    runner: Option<qmp_runner::Runner>,
+    ollama: Option<qmp_ai::ollama::Ollama>,
+) -> Env {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let base = fs::canonicalize(tmp.path()).unwrap_or_else(|e| panic!("{e}"));
     let root = base.join("repos");
@@ -105,7 +109,7 @@ pub async fn env_with(gateway_running: bool, runner: Option<qmp_runner::Runner>)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let storage = Arc::new(storage);
-    let app = api(socket, storage.clone());
+    let app = api_with(socket, storage.clone(), ollama);
     Env {
         tmp,
         app,
@@ -116,11 +120,20 @@ pub async fn env_with(gateway_running: bool, runner: Option<qmp_runner::Runner>)
 }
 
 pub fn api(gateway_socket: PathBuf, storage: Arc<qmp_storage::Storage>) -> Router {
+    api_with(gateway_socket, storage, None)
+}
+
+pub fn api_with(
+    gateway_socket: PathBuf,
+    storage: Arc<qmp_storage::Storage>,
+    ollama: Option<qmp_ai::ollama::Ollama>,
+) -> Router {
     router(
         ApiConfig {
             token: ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}")),
             allowed_origins: Vec::new(),
             gateway_socket,
+            ollama,
         },
         storage,
     )

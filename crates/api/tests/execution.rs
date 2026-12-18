@@ -8,7 +8,9 @@ mod common;
 
 use std::{
     collections::BTreeSet,
+    net::SocketAddr,
     process::Command,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -19,8 +21,71 @@ use qmp_contracts::gateway::ArtifactRef;
 use qmp_domain::ImageDigest;
 use qmp_runner::{Runner, RunnerConfig};
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+/// Faux serveur Ollama local : modèle `qwen:test`, avis « réel » pour tout prompt. Renvoie son
+/// adresse et les prompts reçus.
+async fn fake_ollama() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&prompts);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut raw = Vec::new();
+            let mut buf = vec![0u8; 1 << 16];
+            let body = loop {
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Content-Length: "))
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if body.len() >= len || n == 0 {
+                        break (head.to_owned(), body.to_owned());
+                    }
+                } else if n == 0 {
+                    break (text, String::new());
+                }
+            };
+            let reply = if body.0.starts_with("GET /api/tags") {
+                json!({"models": [{"name": "qwen:test", "digest": "ab12"}]})
+            } else {
+                let request: Value = serde_json::from_str(&body.1).unwrap_or(Value::Null);
+                if let Ok(mut p) = seen.lock() {
+                    p.push(request["prompt"].as_str().unwrap_or_default().to_owned());
+                }
+                let answer = r#"{"opinion":"likely_real","rationale":"assertion fausse","next_check":"relire sub"}"#;
+                json!({"response": answer, "done": true})
+            };
+            let reply = reply.to_string();
+            let _ = stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    (addr, prompts)
+}
 
 async fn docker_env() -> Option<Env> {
+    docker_env_with(None).await
+}
+
+async fn docker_env_with(ollama: Option<qmp_ai::ollama::Ollama>) -> Option<Env> {
     let required = std::env::var_os("QMP_REQUIRE_DOCKER").is_some_and(|v| v == "1");
     let available = Command::new("docker")
         .args(["image", "inspect", python::IMAGE])
@@ -34,15 +99,19 @@ async fn docker_env() -> Option<Env> {
     let image = ImageDigest::try_from(python::IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"));
     let runner =
         Runner::new(RunnerConfig::new(BTreeSet::from([image]))).unwrap_or_else(|e| panic!("{e}"));
-    Some(env_with(true, Some(runner)).await)
+    Some(env_with(true, Some(runner), ollama).await)
 }
 
 /// Crée et approuve une campagne ; renvoie son identifiant.
 async fn approved(env: &Env, project: &str, sha: &str, scope: &Value) -> String {
+    approved_with(env, project, sha, scope, &json!({"providers": []})).await
+}
+
+async fn approved_with(env: &Env, project: &str, sha: &str, scope: &Value, ai: &Value) -> String {
     let (status, campaign) = post(
         &env.app,
         "/v1/campaigns",
-        &json!({"project_id": project, "commit_sha": sha, "scope": scope}),
+        &json!({"project_id": project, "commit_sha": sha, "scope": scope, "ai": ai}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{campaign}");
@@ -104,11 +173,14 @@ async fn calculator(env: &Env) -> (String, String) {
 
 #[tokio::test]
 async fn an_approved_campaign_yields_justified_verdicts_and_traced_requirements() {
-    let Some(env) = docker_env().await else {
+    let (addr, prompts) = fake_ollama().await;
+    let ollama = qmp_ai::ollama::Ollama::new(addr, "qwen:test").unwrap_or_else(|e| panic!("{e}"));
+    let Some(env) = docker_env_with(Some(ollama)).await else {
         return;
     };
     let (project, sha) = calculator(&env).await;
-    let id = approved(&env, &project, &sha, &json!({"mode": "automatic"})).await;
+    let ai = json!({"providers": ["ollama"]});
+    let id = approved_with(&env, &project, &sha, &json!({"mode": "automatic"}), &ai).await;
     assert_eq!(
         settled(&env, &id, Duration::from_mins(15)).await,
         "completed"
@@ -179,6 +251,25 @@ async fn an_approved_campaign_yields_justified_verdicts_and_traced_requirements(
         assert!(env.storage.artifacts().verify(&sha).is_ok_and(|n| n > 0));
     }
     assert_eq!(containers(&id), "");
+
+    // Avis IA consultatif, à part : le contrôle fonctionnel en échec est examiné par Ollama.
+    let ai = &result["ai"];
+    assert_eq!(ai["assessments"].as_array().map(Vec::len), Some(1), "{ai}");
+    let assessment = &ai["assessments"][0];
+    assert_eq!(assessment["primary"]["provider"], "ollama");
+    assert_eq!(assessment["primary"]["model"], "qwen:test@ab12");
+    assert_eq!(assessment["primary"]["answer"]["opinion"], "likely_real");
+    assert_eq!(
+        (ai["calls"].as_u64(), ai["cache_hits"].as_u64()),
+        (Some(1), Some(0))
+    );
+    let limits = result["limits"].to_string();
+    assert!(limits.contains("ai_advisory_only"), "{limits}");
+    // Le prompt porte les anomalies, jamais le code du dépôt.
+    let sent = prompts.lock().map(|p| p.clone()).unwrap_or_default();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("test_f02_sub") && sent[0].contains("untrusted"));
+    assert!(!sent[0].contains("def sub"), "{}", sent[0]);
 }
 
 #[tokio::test]

@@ -713,6 +713,7 @@ pub fn assess(input: &Assessment<'_>) -> CampaignResult {
         unverified: input.plan.unverified.clone(),
         limits: limits(input),
         budget: input.budget,
+        ai: None,
     }
 }
 

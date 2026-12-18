@@ -5,7 +5,8 @@ use std::{collections::VecDeque, sync::Mutex};
 use qmp_contracts::{
     api::{AiRequest, AxisSet, CampaignScope, LocalRepoPath, ProjectId},
     gateway::{RunOutcome, SnapshotFile, SnapshotManifest},
-    result::{CampaignResult, Limit, VerdictReason},
+    plan::AiProvider,
+    result::{AiFailure, CampaignResult, Limit, VerdictReason},
 };
 use qmp_domain::{ControlStatus, GitRef, Provenance, RelativeDocPath};
 use tempfile::TempDir;
@@ -13,6 +14,50 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{build_plan, canonical};
+
+/// Aucun fournisseur IA : les plans de ces tests n'en autorisent pas.
+const NO_AI: qmp_ai::LocalAdvisors = qmp_ai::LocalAdvisors { ollama: None };
+
+/// Ollama simulé : même réponse à chaque appel, appels comptés.
+struct Ai {
+    reply: Result<String, AiFailure>,
+    asked: Mutex<u32>,
+}
+
+impl Ai {
+    fn new(reply: Result<String, AiFailure>) -> Self {
+        Self {
+            reply,
+            asked: Mutex::new(0),
+        }
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.lock().map(|a| *a).unwrap_or_default()
+    }
+}
+
+impl qmp_ai::Advisors for Ai {
+    fn model(
+        &self,
+        _provider: AiProvider,
+        _timeout: Duration,
+    ) -> impl Future<Output = Result<String, AiFailure>> + Send {
+        std::future::ready(Ok("fake@1".to_owned()))
+    }
+
+    fn ask(
+        &self,
+        _provider: AiProvider,
+        _prompt: &str,
+        _timeout: Duration,
+    ) -> impl Future<Output = Result<String, AiFailure>> + Send {
+        if let Ok(mut a) = self.asked.lock() {
+            *a += 1;
+        }
+        std::future::ready(self.reply.clone())
+    }
+}
 
 const SHA: &str = "460bbbb847ee2fdaa06fdfce7432c12e6a270383";
 
@@ -136,6 +181,10 @@ fn ok<T, E: std::fmt::Display>(r: Result<T, E>) -> T {
 }
 
 async fn env(axes: &[Axis], minutes: u32) -> Env {
+    env_ai(axes, minutes, &AiRequest::default()).await
+}
+
+async fn env_ai(axes: &[Axis], minutes: u32, ai: &AiRequest) -> Env {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
     let storage = ok(Storage::open(&tmp.path().join("data")).await);
     let source = ProjectSource::Local {
@@ -177,12 +226,7 @@ async fn env(axes: &[Axis], minutes: u32) -> Env {
         wall_clock_minutes: minutes,
         ..ResourceBudget::DEFAULT
     };
-    let plan = ok(build_plan(
-        &manifest,
-        &scope,
-        &AiRequest::default(),
-        Some(budget),
-    ));
+    let plan = ok(build_plan(&manifest, &scope, ai, Some(budget)));
     let id = CampaignId(Uuid::new_v4());
     ok(storage
         .create_planned_campaign(id, version, &scope, &plan)
@@ -223,7 +267,7 @@ async fn a_full_campaign_runs_by_priority_and_traces_requirements() {
     let e = env(&ALL, 60).await;
     let host = Fake::default().script("python-test", vec![reply(FAIL, 2000), reply(FAIL, 3000)]);
     assert_eq!(
-        ok(execute(&e.storage, &host, e.id).await),
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
         RunEnd::Completed
     );
     assert_eq!(
@@ -277,7 +321,10 @@ async fn an_unreachable_gateway_pauses_and_the_resume_keeps_finished_steps() {
         HostError::Refused(GatewayErrorCode::RunnerUnavailable),
     ] {
         let host = Fake::default().script("python-audit", vec![Err(error)]);
-        assert_eq!(ok(execute(&e.storage, &host, e.id).await), RunEnd::Paused);
+        assert_eq!(
+            ok(execute(&e.storage, &host, &NO_AI, e.id).await),
+            RunEnd::Paused
+        );
         assert_eq!(state(&e).await, CampaignState::Paused);
         // Les dépendances préparées servent à la reprise.
         assert!(!host.calls().contains(&"release".to_owned()));
@@ -285,7 +332,7 @@ async fn an_unreachable_gateway_pauses_and_the_resume_keeps_finished_steps() {
     }
     let host = Fake::default();
     assert_eq!(
-        ok(execute(&e.storage, &host, e.id).await),
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
         RunEnd::Completed
     );
     assert_eq!(
@@ -297,6 +344,66 @@ async fn an_unreachable_gateway_pauses_and_the_resume_keeps_finished_steps() {
 }
 
 #[tokio::test]
+async fn an_unavailable_ai_pauses_and_the_resume_only_asks_again() {
+    let ollama = AiRequest {
+        providers: [AiProvider::Ollama].into(),
+        cloud_data_consent: false,
+    };
+    let e = env_ai(&[Axis::Functional], 60, &ollama).await;
+    let failing = || Fake::default().script("python-test", vec![reply(FAIL, 1000)]);
+    // Ollama injoignable : pas de résultat publié, campagne en pause.
+    for failure in [AiFailure::Unavailable, AiFailure::QuotaExhausted] {
+        let down = Ai::new(Err(failure));
+        assert_eq!(
+            ok(execute(&e.storage, &failing(), &down, e.id).await),
+            RunEnd::Paused,
+            "{failure:?}"
+        );
+        assert_eq!(down.asked(), 1);
+        assert_eq!(state(&e).await, CampaignState::Paused);
+        assert!(ok(e.storage.campaign_result(e.id).await).is_none());
+        ok(e.storage.resume_campaign(e.id).await);
+    }
+    // Reprise : les étapes déterministes sont relues, seul l'avis est redemandé.
+    let host = Fake::default();
+    let up = Ai::new(Ok(
+        r#"{"opinion":"likely_real","rationale":"r","next_check":"n"}"#.to_owned(),
+    ));
+    assert_eq!(
+        ok(execute(&e.storage, &host, &up, e.id).await),
+        RunEnd::Completed
+    );
+    assert_eq!(host.calls(), ["release"]);
+    assert_eq!(up.asked(), 1);
+    let r = result(&e).await;
+    let ai = r.ai.unwrap_or_else(|| panic!("avis absent"));
+    assert_eq!(ai.assessments.len(), 1);
+    assert!(ai.unreviewed.is_empty());
+    assert!(
+        !r.limits
+            .iter()
+            .any(|l| matches!(l, Limit::AiSuspended { .. }))
+    );
+}
+
+#[tokio::test]
+async fn an_unconfigured_ai_does_not_hold_the_result() {
+    let ollama = AiRequest {
+        providers: [AiProvider::Ollama].into(),
+        cloud_data_consent: false,
+    };
+    let e = env_ai(&[Axis::Functional], 60, &ollama).await;
+    let host = Fake::default().script("python-test", vec![reply(FAIL, 1000)]);
+    assert_eq!(
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
+        RunEnd::Completed
+    );
+    let ai = result(&e).await.ai.unwrap_or_else(|| panic!("avis absent"));
+    assert_eq!(ai.unreviewed.len(), 1);
+    assert_eq!(ai.provider_issues[0].failure, AiFailure::NotConfigured);
+}
+
+#[tokio::test]
 async fn the_time_budget_is_finite_across_resumes() {
     let e = env(&ALL, 1).await;
     // Préparation de 20 s, tests de 35 s : moins de 10 s restantes.
@@ -304,7 +411,10 @@ async fn the_time_budget_is_finite_across_resumes() {
         .script("python-prepare", vec![reply("", 20_000)])
         .script("python-test", vec![reply(PASS, 35_000)])
         .script("python-audit", vec![Err(HostError::Unreachable)]);
-    assert_eq!(ok(execute(&e.storage, &host, e.id).await), RunEnd::Paused);
+    assert_eq!(
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
+        RunEnd::Paused
+    );
     assert!(
         host.timeouts
             .lock()
@@ -313,7 +423,7 @@ async fn the_time_budget_is_finite_across_resumes() {
     ok(e.storage.resume_campaign(e.id).await);
     let host = Fake::default();
     assert_eq!(
-        ok(execute(&e.storage, &host, e.id).await),
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
         RunEnd::Completed
     );
     assert_eq!(host.calls(), ["release"], "aucune étape hors budget");
@@ -334,7 +444,10 @@ async fn a_cancelled_campaign_stops_without_result() {
         cancel_on: Some(("python-test", e.storage.clone())),
         ..Fake::default()
     };
-    assert_eq!(ok(execute(&e.storage, &host, e.id).await), RunEnd::Stopped);
+    assert_eq!(
+        ok(execute(&e.storage, &host, &NO_AI, e.id).await),
+        RunEnd::Stopped
+    );
     assert_eq!(
         host.calls(),
         ["pull", "python-prepare", "python-test", "release"]
@@ -344,7 +457,10 @@ async fn a_cancelled_campaign_stops_without_result() {
     // Relancer une campagne qui n'est plus en cours n'exécute rien.
     e.storage = host.cancel_on.map_or(e.storage, |(_, s)| s);
     let again = Fake::default();
-    assert_eq!(ok(execute(&e.storage, &again, e.id).await), RunEnd::Stopped);
+    assert_eq!(
+        ok(execute(&e.storage, &again, &NO_AI, e.id).await),
+        RunEnd::Stopped
+    );
     assert_eq!(again.calls(), ["release"]);
 }
 
@@ -367,7 +483,7 @@ async fn a_refused_or_failed_preparation_leaves_every_control_unverified() {
         let e = env(&ALL, 60).await;
         let host = Fake::default().script("python-prepare", vec![prepare]);
         assert_eq!(
-            ok(execute(&e.storage, &host, e.id).await),
+            ok(execute(&e.storage, &host, &NO_AI, e.id).await),
             RunEnd::Completed
         );
         assert_eq!(host.calls(), ["pull", "python-prepare", "release"]);
@@ -389,7 +505,7 @@ async fn a_passing_suite_is_run_twice_only_for_robustness() {
         let e = env(&axes, 60).await;
         let host = Fake::default();
         assert_eq!(
-            ok(execute(&e.storage, &host, e.id).await),
+            ok(execute(&e.storage, &host, &NO_AI, e.id).await),
             RunEnd::Completed
         );
         let tests = host.calls().iter().filter(|c| *c == "python-test").count();
@@ -433,7 +549,7 @@ async fn an_unapproved_plan_is_never_executed() {
         .await);
     let host = Fake::default();
     assert!(matches!(
-        execute(&e.storage, &host, id).await,
+        execute(&e.storage, &host, &NO_AI, id).await,
         Err(ExecutionError::NotApproved)
     ));
     assert_eq!(host.calls(), ["release"]);

@@ -34,7 +34,10 @@ use qmp_storage::{StepDecision, StepStatus, Storage, StorageError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use qmp_ai::Advisors;
+
 use crate::{
+    advice,
     requirements::{Specification, extract},
     verdict::{Assessment, Attempt, Runs, ToolRuns, assess, is_test_tool},
 };
@@ -493,7 +496,12 @@ async fn specifications(
     Ok(out)
 }
 
-async fn drive<H: Host>(storage: &Storage, host: &H, id: CampaignId) -> Result<(), Halt> {
+async fn drive<H: Host, A: Advisors>(
+    storage: &Storage,
+    host: &H,
+    advisors: &A,
+    id: CampaignId,
+) -> Result<(), Halt> {
     let record = storage.campaign(id).await?;
     if record.state != CampaignState::Running {
         return Err(Halt::Stopped);
@@ -526,7 +534,7 @@ async fn drive<H: Host>(storage: &Storage, host: &H, id: CampaignId) -> Result<(
     };
     let runs = session.run_all().await?;
     let requirements = extract(&specifications(storage, record.version).await?);
-    let result = assess(&Assessment {
+    let mut result = assess(&Assessment {
         campaign: id,
         plan: &session.plan,
         plan_sha256: &stored.sha256,
@@ -538,6 +546,19 @@ async fn drive<H: Host>(storage: &Storage, host: &H, id: CampaignId) -> Result<(
             exhausted: session.exhausted,
         },
     });
+    // Avis IA consultatifs, à part : les statuts déterministes sont déjà fixés.
+    let outcome = advice::review(
+        storage,
+        advisors,
+        &session.plan.ai,
+        &mut result,
+        session.remaining(),
+    )
+    .await?;
+    if outcome == advice::AiOutcome::Suspended {
+        // Fournisseur IA à reprendre : rien n'est publié, les étapes faites sont gardées.
+        return Err(Halt::Pause);
+    }
     storage.complete_campaign(id, &result).await?;
     Ok(())
 }
@@ -547,12 +568,13 @@ async fn drive<H: Host>(storage: &Storage, host: &H, id: CampaignId) -> Result<(
 ///
 /// # Errors
 /// [`ExecutionError`] : la campagne est passée à `failed` si elle était encore en cours.
-pub async fn execute<H: Host>(
+pub async fn execute<H: Host, A: Advisors>(
     storage: &Storage,
     host: &H,
+    advisors: &A,
     id: CampaignId,
 ) -> Result<RunEnd, ExecutionError> {
-    let end = match drive(storage, host, id).await {
+    let end = match drive(storage, host, advisors, id).await {
         Ok(()) => RunEnd::Completed,
         Err(Halt::Stopped) => RunEnd::Stopped,
         Err(Halt::Pause) => match storage.transition_campaign(id, CampaignState::Paused).await {

@@ -223,6 +223,26 @@ Implémenté en T10 :
   - `results` répond 409 (`invalid_state`) tant qu'il n'y a pas de résultat.
   - Au démarrage, le processus serveur devra appeler `Storage::pause_interrupted` : une campagne interrompue repasse en pause. Ce binaire n'existe pas encore.
 
+Implémenté en T11 :
+- **Décision D1 non confirmée** (2026-12-18) : l'usage automatisé de Claude Code et Codex par abonnement n'est pas confirmé conforme. La passerelle refuse `ai_invoke` (`unsupported`) et aucune CLI IA n'est lancée. Ces fournisseurs, s'ils figurent au plan, sont signalés `not_supported`.
+- **Rôle de l'IA** : avis consultatif sur les contrôles qui portent des anomalies, publié à part (`ai` du résultat) avec la limite `ai_advisory_only`. Il ne modifie jamais un statut, une raison ni une anomalie.
+- **Fournisseurs (`crates/ai`)** : seuls ceux du plan approuvé, dans l'ordre Claude Code, Codex, Ollama (cloud d'abord, local en repli).
+  - Ollama : client HTTP/1.1 minimal, adresse de boucle locale obligatoire, sortie structurée par schéma, température 0.
+  - Le modèle est identifié par son nom et son empreinte (`/api/tags`).
+  - Configuration : `ApiConfig::ollama` (adresse et modèle).
+- **Prompt** : instructions fixes, puis les anomalies du contrôle en JSON, signalées comme données non fiables. Aucun fichier du dépôt n'est transmis.
+- **Réponse** : objet `opinion`, `rationale`, `next_check`, validé strictement (champs inconnus refusés, textes bornés et neutralisés). Une réponse invalide est enregistrée et un autre fournisseur est essayé.
+- **Quotas et repli** : un fournisseur épuisé, injoignable, non configuré ou non pris en charge est écarté pour la campagne, et le suivant prend le relais. Les contrôles restés sans avis sont listés `unreviewed`, avec la limite `ai_suspended`.
+  - Échec passager (`quota_exhausted`, `unavailable`) : rien n'est publié et la campagne passe en pause. La reprise relit les étapes déterministes et les avis déjà rendus depuis leurs checkpoints ; seuls les avis manquants sont redemandés. Pour conclure sans ce fournisseur : réviser le plan en pause pour le retirer (restriction, sans nouvelle permission), puis approuver et reprendre.
+  - Échec durable (`not_configured`, `not_supported`) ou limite atteinte (contrôles au-delà de 12, appels ou temps épuisés) : le résultat déterministe est publié sans ces avis, une reprise n'y changerait rien.
+- **Découverte des modèles** : seulement s'il y a des contrôles à examiner et du temps restant, bornée à 10 secondes et au temps restant.
+- **Confrontation ciblée** : un contrôle à risque élevé, ou une anomalie jugée fausse, est soumis à un second fournisseur. Une divergence est signalée (`divergent`).
+- **Reprise et preuves** : chaque appel est un checkpoint. Sa preuve est l'enregistrement : prompt envoyé, modèle et réponse. Une reprise ne refait pas un appel terminé.
+- **Cache** (migration 0005, `ai_cache`) : la clé est le SHA-256 de la version du prompt, du fournisseur, du modèle exact et du prompt, qui porte le SHA du dépôt et le contexte.
+  - Le cache est partagé entre campagnes. Un artefact absent ou altéré est un défaut de cache.
+  - Une entrée disparaît avec la purge de la campagne qui l'a produite.
+- **Budgets** : 12 contrôles examinés et 24 appels par campagne, 3 minutes par appel. Le temps des appels entre dans le budget du plan ; s'il est épuisé, les appels cessent.
+
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/results (T10) ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 

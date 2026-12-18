@@ -6,6 +6,7 @@
 //! - `artifacts/objects/..`, `artifacts/tmp/` ;
 //! - `lock` : verrou exclusif, un seul processus ouvre le dossier à la fois.
 
+mod ai_cache;
 mod artifacts;
 mod campaigns;
 mod checkpoints;
@@ -206,6 +207,7 @@ async fn collect_unreferenced(
              AND NOT EXISTS (SELECT 1 FROM checkpoint_evidence WHERE sha256 = ?1)
              AND NOT EXISTS (SELECT 1 FROM exports WHERE manifest_sha256 = ?1)
              AND NOT EXISTS (SELECT 1 FROM campaign_results WHERE result_sha256 = ?1)
+             AND NOT EXISTS (SELECT 1 FROM ai_cache WHERE record_sha256 = ?1)
              AND NOT EXISTS (SELECT 1 FROM artifact_owners WHERE sha256 = ?1)
              AND NOT EXISTS (SELECT 1 FROM documents WHERE sha256 = ?1)
              AND NOT EXISTS (SELECT 1 FROM version_snapshots WHERE manifest_sha256 = ?1)",

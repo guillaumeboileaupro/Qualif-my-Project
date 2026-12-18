@@ -27,6 +27,7 @@ async fn app() -> (Router, tempfile::TempDir) {
             token,
             allowed_origins: vec![HeaderValue::from_static(DASHBOARD)],
             gateway_socket: dir.path().join("absent.sock"),
+            ollama: None,
         },
         std::sync::Arc::new(storage),
     )
