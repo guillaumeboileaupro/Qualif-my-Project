@@ -87,6 +87,8 @@ pub enum VerdictReason {
     NoLinkedTest,
     /// Exigence inférée, non validée par l'utilisateur.
     RequirementNotValidated,
+    /// Aucun test complémentaire n'a été collecté par l'outil (nom ou emplacement non reconnu).
+    NoSupplementaryTest,
 }
 
 /// Mesures d'une exécution de l'outil de test.
@@ -133,6 +135,10 @@ pub struct ControlResult {
     pub anomalies_total: u32,
     /// Enregistrements d'étapes (artefacts) sur lesquels repose le statut.
     pub evidence: Vec<ArtifactRef>,
+    /// Contrôle de tests complémentaires (`S1`, `S2`...) : empreinte du lot exécuté. Seuls les
+    /// tests ajoutés par le lot sont jugés, par différence avec la suite existante.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplement: Option<ArtifactRef>,
 }
 
 /// Issue d'un test lié à une exigence.
@@ -212,6 +218,9 @@ pub enum Limit {
     AiAdvisoryOnly,
     /// Analyse IA suspendue avant la fin : contrôles à anomalies non examinés.
     AiSuspended { unreviewed: u32 },
+    /// Tests complémentaires soumis par l'API : exécutés sur une copie jetable, jamais intégrés
+    /// au dépôt ; leur pertinence n'est pas validée par l'outil.
+    SupplementaryTestsNotIntegrated,
 }
 
 /// Nombre d'éléments par statut.

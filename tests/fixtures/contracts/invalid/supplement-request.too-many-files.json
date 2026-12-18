@@ -1,0 +1,90 @@
+{
+  "component": ".",
+  "tool": "pytest",
+  "files": [
+    {
+      "path": "t0.py",
+      "content": ""
+    },
+    {
+      "path": "t1.py",
+      "content": ""
+    },
+    {
+      "path": "t2.py",
+      "content": ""
+    },
+    {
+      "path": "t3.py",
+      "content": ""
+    },
+    {
+      "path": "t4.py",
+      "content": ""
+    },
+    {
+      "path": "t5.py",
+      "content": ""
+    },
+    {
+      "path": "t6.py",
+      "content": ""
+    },
+    {
+      "path": "t7.py",
+      "content": ""
+    },
+    {
+      "path": "t8.py",
+      "content": ""
+    },
+    {
+      "path": "t9.py",
+      "content": ""
+    },
+    {
+      "path": "t10.py",
+      "content": ""
+    },
+    {
+      "path": "t11.py",
+      "content": ""
+    },
+    {
+      "path": "t12.py",
+      "content": ""
+    },
+    {
+      "path": "t13.py",
+      "content": ""
+    },
+    {
+      "path": "t14.py",
+      "content": ""
+    },
+    {
+      "path": "t15.py",
+      "content": ""
+    },
+    {
+      "path": "t16.py",
+      "content": ""
+    },
+    {
+      "path": "t17.py",
+      "content": ""
+    },
+    {
+      "path": "t18.py",
+      "content": ""
+    },
+    {
+      "path": "t19.py",
+      "content": ""
+    },
+    {
+      "path": "t20.py",
+      "content": ""
+    }
+  ]
+}

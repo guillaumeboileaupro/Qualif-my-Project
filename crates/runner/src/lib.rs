@@ -80,6 +80,8 @@ pub struct Job<'a> {
     pub limits: ResourceLimits,
     /// Archive des dépendances : destination ([`Deps::Produce`]) ou origine ([`Deps::Consume`]).
     pub deps_archive: Option<&'a Path>,
+    /// Dossier des fichiers complémentaires sur l'hôte, copiés sur la copie de travail.
+    pub overlay: Option<&'a Path>,
 }
 
 /// Registre figé des étapes. Construit par le code (adaptateurs T07-T09), jamais par une requête.
@@ -435,6 +437,12 @@ impl Runner {
         if job.deps_archive.is_some_and(|a| !args::mountable(a)) {
             return Err(RunnerError::Internal("archive non montable".to_owned()));
         }
+        if job
+            .overlay
+            .is_some_and(|o| !args::mountable(o) || !o.is_dir())
+        {
+            return Err(RunnerError::Internal("complement non montable".to_owned()));
+        }
         if !self.image_present(job.image)? {
             return Err(RunnerError::ImageUnavailable);
         }
@@ -467,6 +475,7 @@ impl Runner {
             source: job.source,
             component: job.component.as_str(),
             deps_archive: mounted,
+            overlay: job.overlay,
             argv: &step.argv,
             network: step.network,
             limits,

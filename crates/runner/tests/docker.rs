@@ -105,6 +105,7 @@ fn job<'a>(
         step,
         limits,
         deps_archive: None,
+        overlay: None,
     }
 }
 
@@ -154,6 +155,41 @@ fn nominal_step_works_on_a_disposable_copy_and_leaves_the_source_intact() {
         "bonjour\n"
     );
     assert!(!r.network);
+}
+
+#[test]
+fn supplementary_files_join_the_disposable_copy_only() {
+    let Some(runner) = runner() else { return };
+    let (_tmp, tree) = source();
+    let extra = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let overlay = extra.path().join("overlay");
+    fs::create_dir_all(overlay.join("sub/new")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(overlay.join("sub/new/t.txt"), "ajout\n").unwrap_or_else(|e| panic!("{e}"));
+    for dir in [
+        overlay.join("sub/new"),
+        overlay.join("sub"),
+        overlay.clone(),
+    ] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let campaign = CampaignId(Uuid::new_v4());
+    let (image, root) = (image(), root());
+    let step = shell("cat hello.txt sub/data.txt sub/new/t.txt && echo w > sub/new/t.txt");
+    let mut with_overlay = job(campaign, &image, &tree, &root, &step, limits(30));
+    with_overlay.overlay = Some(&overlay);
+    let r = runner.run(&with_overlay).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (r.exit_code, r.stdout.as_str()),
+        (Some(0), "bonjour\nx\najout\n"),
+        "{r:?}"
+    );
+    assert!(!tree.join("sub/new").exists(), "instantane intact");
+    assert_eq!(
+        fs::read_to_string(overlay.join("sub/new/t.txt")).unwrap_or_default(),
+        "ajout\n"
+    );
+    assert_eq!(leftovers(campaign), "");
 }
 
 #[test]

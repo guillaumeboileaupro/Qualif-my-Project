@@ -522,16 +522,32 @@ fn checkpoints_depend_on_component_image_and_run() {
             d.to_string().repeat(64)
         )))
     };
+    let overlay = |c: char| ok(ArtifactRef::try_from(c.to_string().repeat(64)));
+    let (e, f) = (overlay('e'), overlay('f'));
     let keys: BTreeSet<String> = [
-        checkpoint(&component("a"), &image('0'), "python-test", 1),
-        checkpoint(&component("a"), &image('0'), "python-test", 2),
-        checkpoint(&component("b"), &image('0'), "python-test", 1),
-        checkpoint(&component("a"), &image('1'), "python-test", 1),
+        checkpoint(&component("a"), &image('0'), None, "python-test", 1),
+        checkpoint(&component("a"), &image('0'), None, "python-test", 2),
+        checkpoint(&component("b"), &image('0'), None, "python-test", 1),
+        checkpoint(&component("a"), &image('1'), None, "python-test", 1),
+        checkpoint(&component("a"), &image('0'), Some(&e), "python-test", 1),
+        checkpoint(&component("a"), &image('0'), Some(&f), "python-test", 1),
     ]
     .into_iter()
     .map(|k| ok(k).as_str().to_owned())
     .collect();
-    assert_eq!(keys.len(), 4);
+    assert_eq!(keys.len(), 6);
+    // Sans lot, la clé des campagnes déjà enregistrées ne change pas.
+    assert_eq!(
+        ok(checkpoint(
+            &component("a"),
+            &image('0'),
+            None,
+            "python-test",
+            1
+        ))
+        .as_str(),
+        "python-test-1-09e7af490b6b216c"
+    );
 }
 
 #[tokio::test]

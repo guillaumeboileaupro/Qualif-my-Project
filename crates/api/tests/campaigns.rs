@@ -242,6 +242,81 @@ async fn resuming_after_a_widening_revision_requires_a_new_approval() {
 }
 
 #[tokio::test]
+async fn a_supplementary_batch_is_validated_kept_on_revision_and_approved_again() {
+    let env = env(true).await;
+    let (project, sha) = mixed_project(&env).await;
+    let scope = json!({"mode": "custom", "axes": ["functional"], "components": ["api"]});
+    let (_, campaign) = create(
+        &env,
+        &json!({"project_id": project, "commit_sha": sha, "scope": scope}),
+    )
+    .await;
+    let (status, _) = approve(&env, &campaign, &campaign["planning"]["sha256"]).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = campaign["id"].as_str().unwrap_or_default();
+    assert_eq!(settled(&env, id, Duration::from_secs(30)).await, "paused");
+    let batch = |files: Value| json!({"component": "api", "tool": "pytest", "files": files});
+    let file = |path: &str| json!([{"path": path, "content": "def test_f01(): pass\n"}]);
+    // Refus : fichier existant, hors du composant, outil sans tests nommés, contrôle non prévu.
+    for (body, field) in [
+        (batch(file("api/app.py")), "/files"),
+        (batch(file("web/test_x.py")), "/files"),
+        (
+            json!({"component": "web", "tool": "npm_test", "files": file("web/x.test.ts")}),
+            "/tool",
+        ),
+        (
+            json!({"component": ".", "tool": "cargo_test", "files": file("tests/it.rs")}),
+            "/tool",
+        ),
+        (
+            json!({"component": ".", "tool": "pytest", "files": file("tests/test_x.py")}),
+            "/component",
+        ),
+    ] {
+        let (status, error) = post(&env.app, &uri(&campaign, "supplements"), &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {error}");
+        assert_eq!(error["fields"], json!([field]), "{error}");
+    }
+    // Lot accepté pendant la pause : nouvelle approbation exigée avant la reprise.
+    let (status, with) = post(
+        &env.app,
+        &uri(&campaign, "supplements"),
+        &batch(file("api/tests/test_new.py")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{with}");
+    assert_eq!(
+        with["planning"]["approval"]["widened"],
+        json!(["supplements"])
+    );
+    let (status, body) = post(&env.app, &uri(&campaign, "resume"), &json!({})).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("approval_required"))
+    );
+    // Une révision du même périmètre garde le lot ; sans l'axe fonctionnel, il disparaît.
+    let (status, kept) = post(&env.app, &uri(&campaign, "plan"), &json!({"scope": scope})).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept["planning"]["sha256"], with["planning"]["sha256"]);
+    let security =
+        json!({"scope": {"mode": "custom", "axes": ["security"], "components": ["api"]}});
+    let (_, dropped) = post(&env.app, &uri(&campaign, "plan"), &security).await;
+    assert!(
+        dropped["planning"]["plan"].get("supplements").is_none(),
+        "{dropped}"
+    );
+    // Retrait d'un lot : restriction, aucune nouvelle approbation.
+    post(&env.app, &uri(&campaign, "plan"), &json!({"scope": scope})).await;
+    let (status, removed) = post(&env.app, &uri(&campaign, "supplements"), &batch(json!([]))).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(
+        removed["planning"]["approval"]["required"], false,
+        "{removed}"
+    );
+}
+
+#[tokio::test]
 async fn a_running_campaign_can_be_cancelled_and_never_yields_results() {
     let mut env = env(true).await;
     let (project, sha) = mixed_project(&env).await;

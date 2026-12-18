@@ -11,8 +11,15 @@ use qmp_domain::{Axis, CommitSha, ImageDigest, InvalidValue, RelativeDocPath};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::gateway::ArtifactRef;
+
 /// Nombre maximal de chemins cités comme preuve par élément détecté.
 pub const MAX_EVIDENCE: usize = 10;
+/// Fichiers au plus par lot de tests complémentaires.
+pub const MAX_SUPPLEMENT_FILES: usize = 20;
+/// Taille maximale d'un lot de tests complémentaires, en JSON (liste de [`OverlayFile`](crate::gateway::OverlayFile)) :
+/// il doit tenir dans une requête de la passerelle.
+pub const MAX_OVERLAY_BYTES: usize = 40 * 1024;
 
 /// Langage ou écosystème reconnu par la détection. Le registre d'adaptateurs décide lesquels
 /// sont pris en charge en V1 (Python, JavaScript, TypeScript, Rust) ; les autres sont signalés
@@ -321,6 +328,23 @@ pub enum Permission {
     Resources,
     AiProviders,
     CloudData,
+    /// Tests complémentaires nouveaux ou modifiés : plus de code exécuté.
+    Supplements,
+}
+
+/// Tests complémentaires indépendants (F05, T12) : fichiers ajoutés à la copie jetable du
+/// dépôt, jamais au dépôt, puis exécutés par l'outil de test du composant. Rapportés à part.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedSupplement {
+    pub component: ComponentRoot,
+    /// Outil de test qui les exécute (`pytest` en V1).
+    pub tool: Tool,
+    /// Empreinte SHA-256 du lot (artefact de la campagne) : ce qui est approuvé.
+    pub overlay: ArtifactRef,
+    /// Fichiers ajoutés, relatifs à la racine du dépôt, triés.
+    #[schemars(length(min = 1, max = 20))]
+    pub files: Vec<RelativeDocPath>,
 }
 
 /// Plan d'une campagne, présenté à l'utilisateur pour une approbation unique.
@@ -339,6 +363,9 @@ pub struct CampaignPlan {
     pub network: NetworkPolicy,
     pub resources: ResourceBudget,
     pub ai: AiPolicy,
+    /// Au plus un lot par composant et outil.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supplements: Vec<PlannedSupplement>,
 }
 
 fn widened<T: Ord + Clone>(
@@ -400,6 +427,13 @@ impl CampaignPlan {
         }
         if self.ai.cloud_data && !approved.ai.cloud_data {
             out.push(Permission::CloudData);
+        }
+        if self
+            .supplements
+            .iter()
+            .any(|s| !approved.supplements.contains(s))
+        {
+            out.push(Permission::Supplements);
         }
         out
     }

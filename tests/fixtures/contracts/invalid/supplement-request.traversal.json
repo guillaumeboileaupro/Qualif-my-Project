@@ -1,0 +1,10 @@
+{
+  "component": ".",
+  "tool": "pytest",
+  "files": [
+    {
+      "path": "../outside.py",
+      "content": "x"
+    }
+  ]
+}

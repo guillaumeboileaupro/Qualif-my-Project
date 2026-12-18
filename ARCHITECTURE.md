@@ -243,6 +243,16 @@ Implémenté en T11 :
   - Une entrée disparaît avec la purge de la campagne qui l'a produite.
 - **Budgets** : 12 contrôles examinés et 24 appels par campagne, 3 minutes par appel. Le temps des appels entre dans le budget du plan ; s'il est épuisé, les appels cessent.
 
+Implémenté en T12, partie 1 (tests complémentaires indépendants) :
+- **Décisions du propriétaire** (2026-12-18) : les tests complémentaires sont soumis par l'API (skill ou session de l'utilisateur), jamais générés par l'outil ; la correction (partie 2) sera un patch requalifié, sans écriture dans le dépôt. Pas de mutation ciblée.
+- **Lot** (`POST /v1/campaigns/{id}/supplements`, `crates/engine/src/supplements.rs`) : fichiers de test nouveaux pour un composant et l'outil `pytest`, en attente d'approbation ou en pause.
+  - Validé contre le plan (contrôle fonctionnel prévu) et le manifeste de l'instantané : jamais un fichier existant, ni sous un fichier, ni à la place d'un dossier ; dans le composant ; extension `.py` ; 20 fichiers et 40 Kio au plus.
+  - Conservé en artefact de la campagne (JSON canonique) ; le plan porte son empreinte et ses chemins (`supplements`). Tout lot nouveau ou modifié élargit le plan (permission `supplements`) ; un retrait est une restriction. Une révision du plan conserve les lots dont le contrôle fonctionnel reste prévu.
+- **Exécution** : après les outils du plan, l'outil de test est relancé avec le lot (`RunnerRun.overlay`), checkpoint distinct ; un échec du lot est confirmé par une seconde exécution.
+  - La passerelle revalide le lot contre l'instantané, l'écrit sous `<données>/overlays/<uuid>` (lisible par l'utilisateur du conteneur) et le supprime après l'étape. Le dossier est monté en lecture seule sur `/overlay` et copié sur `/work/repo` après la source : l'instantané et le dépôt ne changent jamais.
+- **Verdict** (`verdict/supplement.rs`) : contrôle `S<n>` à part. Seuls les tests des fichiers du lot sont jugés : pytest nomme un test `module::test`, et le module est le chemin du fichier relatif au composant (`tests/test_x.py` donne `tests.test_x`). Les comptes sont des différences avec l'exécution sans le lot. Sans exécution de référence, si l'analyse est partielle, ou si le lot fait échouer un test existant qui réussissait sans lui : `non_verifie` (`partial_analysis`), et cet échec n'est pas imputé au lot. Aucun test ajouté collecté : `no_supplementary_test` ; tests ajoutés tous ignorés : `tool_not_run` (`no_tests`). Les tests ajoutés nommés par un identifiant d'exigence sont tracés vers elle. Limite `supplementary_tests_not_integrated`.
+- **Limites** : `cargo test` refusé (sa sortie ne dit pas de quel fichier vient un test) et `npm test` refusé (tests non nommés) ; un test ajouté hors du dossier racine de pytest n'est pas reconnu ; la suite entière est relancée avec le lot.
+
 ## Contrats REST proposés
 POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/results (T10) ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 

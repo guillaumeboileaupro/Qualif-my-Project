@@ -7,11 +7,14 @@
 //! - Dépendances préparées (T07) : l'archive d'une étape de préparation est rangée sous
 //!   `<données>/deps/<campagne>/<sha>/<composant>.tar` (dossiers 0700), jamais extraite sur l'hôte ;
 //!   `runner_release` la supprime.
+//! - Tests complémentaires (T12) : fichiers nouveaux validés contre l'instantané, écrits sous
+//!   `<données>/overlays/<uuid>` le temps de l'étape et montés en lecture seule ([`overlay`]).
 //! - CLI IA (T11) : `unsupported`.
 //! - Transport : socket Unix, une requête JSON par connexion ([`server`], [`client`]).
 
 pub mod client;
 pub mod git;
+mod overlay;
 mod process;
 pub mod server;
 
@@ -42,6 +45,8 @@ pub struct Gateway {
     steps: StepRegistry,
     /// Archives des dépendances préparées.
     deps_dir: PathBuf,
+    /// Fichiers complémentaires, le temps d'une étape.
+    overlays_dir: PathBuf,
 }
 
 impl Gateway {
@@ -49,11 +54,13 @@ impl Gateway {
     #[must_use]
     pub fn new(git: GitOps) -> Self {
         let deps_dir = git.data_dir().join("deps");
+        let overlays_dir = git.data_dir().join("overlays");
         Self {
             git: Mutex::new(git),
             runner: None,
             steps: StepRegistry::default(),
             deps_dir,
+            overlays_dir,
         }
     }
 
@@ -195,6 +202,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             image,
             step,
             limits,
+            overlay,
         } => {
             let runner = gateway.runner()?;
             let step = gateway.steps.get(step).ok_or(Failure {
@@ -208,6 +216,12 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 Ok(ops.snapshot_dir(commit_sha).join("tree"))
             })?;
             component_dir(&tree, component)?;
+            overlay::check(&tree, component, overlay)?;
+            let overlay = if overlay.is_empty() {
+                None
+            } else {
+                Some(overlay::write(&gateway.overlays_dir, overlay)?)
+            };
             let deps_archive = match step.deps {
                 Deps::None => None,
                 Deps::Produce | Deps::Consume => {
@@ -222,6 +236,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 step,
                 limits: *limits,
                 deps_archive: deps_archive.as_deref(),
+                overlay: overlay.as_ref().map(overlay::OverlayDir::path),
             })?;
             Ok(GatewayResult::RunnerFinished { report })
         }

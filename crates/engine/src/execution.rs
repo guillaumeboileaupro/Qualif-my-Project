@@ -22,8 +22,8 @@ use qmp_adapters::{adapter_for, normalize, prepare_step_for, prepared, step_for}
 use qmp_contracts::{
     api::{CampaignId, ProjectSource},
     gateway::{
-        ArtifactRef, GatewayErrorCode, GatewayOperation, GatewayResult, ResourceLimits, RunReport,
-        StepId,
+        ArtifactRef, GatewayErrorCode, GatewayOperation, GatewayResult, OverlayFile,
+        ResourceLimits, RunReport, StepId,
     },
     observation::{NotRunReason, Observation},
     plan::{CampaignPlan, ComponentRoot, PlannedStatus, ResourceBudget, Tool},
@@ -115,6 +115,9 @@ pub struct StepRecord {
     /// 1, ou 2 pour la répétition à l'identique.
     pub run: u32,
     pub issue: StepIssue,
+    /// Lot de tests complémentaires posé sur la copie (T12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<ArtifactRef>,
 }
 
 /// Issue d'une étape.
@@ -150,6 +153,8 @@ struct Unit {
     axes: BTreeSet<Axis>,
     /// Image épinglée du plan approuvé ; absente, l'étape est refusée.
     image: Option<ImageDigest>,
+    /// Lot de tests complémentaires (T12).
+    overlay: Option<ArtifactRef>,
 }
 
 impl Unit {
@@ -195,10 +200,28 @@ fn units(plan: &CampaignPlan) -> Vec<Unit> {
             tool,
             axes: BTreeSet::from([c.axis]),
             image,
+            overlay: None,
         });
     }
     out.sort_by_key(Unit::priority);
     out
+}
+
+/// Lots de tests complémentaires : l'outil de test de leur composant, avec le lot posé.
+fn supplement_units(plan: &CampaignPlan, base: &[Unit]) -> Vec<Unit> {
+    plan.supplements
+        .iter()
+        .filter_map(|s| {
+            let unit = base
+                .iter()
+                .find(|u| u.component == s.component && u.tool == s.tool)?;
+            Some(Unit {
+                axes: BTreeSet::from([Axis::Functional]),
+                overlay: Some(s.overlay.clone()),
+                ..unit.clone()
+            })
+        })
+        .collect()
 }
 
 /// Limites d'une étape : budget du plan, ramené aux bornes du protocole et au temps restant.
@@ -214,11 +237,12 @@ fn step_limits(budget: ResourceBudget, remaining: Duration) -> ResourceLimits {
     }
 }
 
-/// Identifiant de checkpoint : dépend du composant et de l'image, jamais du rang dans le plan,
-/// qu'une révision peut changer.
+/// Identifiant de checkpoint : dépend du composant, de l'image et du lot complémentaire, jamais
+/// du rang dans le plan, qu'une révision peut changer.
 fn checkpoint(
     component: &ComponentRoot,
     image: &ImageDigest,
+    overlay: Option<&ArtifactRef>,
     step: &str,
     run: u32,
 ) -> Result<StepId, ExecutionError> {
@@ -227,6 +251,11 @@ fn checkpoint(
     hasher.update(component.as_str().as_bytes());
     hasher.update([0]);
     hasher.update(image.as_str().as_bytes());
+    // Sans lot, la clé reste celle des versions précédentes.
+    if let Some(overlay) = overlay {
+        hasher.update([0]);
+        hasher.update(overlay.as_str().as_bytes());
+    }
     let mut key = String::new();
     for b in &hasher.finalize()[..8] {
         let _ = write!(key, "{b:02x}");
@@ -281,6 +310,7 @@ impl<H: Host> Session<'_, H> {
         unit: &Unit,
         image: &ImageDigest,
         step: &StepId,
+        overlay: Option<&ArtifactRef>,
     ) -> Result<Option<StepIssue>, Halt> {
         if self.pulled.insert(image.as_str().to_owned()) {
             let pull = GatewayOperation::RunnerPull {
@@ -297,6 +327,12 @@ impl<H: Host> Session<'_, H> {
         if remaining < MIN_STEP {
             return Ok(None);
         }
+        // Lot relu depuis son artefact, dont l'empreinte est vérifiée à la lecture.
+        let overlay: Vec<OverlayFile> = match overlay {
+            None => Vec::new(),
+            Some(r) => serde_json::from_slice(&self.storage.artifacts().read(r)?)
+                .map_err(|e| Halt::Error(ExecutionError::Invalid(e.to_string())))?,
+        };
         let limits = step_limits(self.plan.resources, remaining);
         let run = GatewayOperation::RunnerRun {
             campaign_id: self.campaign,
@@ -306,6 +342,7 @@ impl<H: Host> Session<'_, H> {
             image: image.clone(),
             step: step.clone(),
             limits,
+            overlay,
         };
         let timeout = Duration::from_secs(u64::from(limits.timeout_seconds)) + CALL_MARGIN;
         Ok(Some(match self.call(run, timeout).await? {
@@ -324,8 +361,9 @@ impl<H: Host> Session<'_, H> {
         image: &ImageDigest,
         step: &'static str,
         run: u32,
+        overlay: Option<&ArtifactRef>,
     ) -> Result<Option<(StepRecord, ArtifactRef)>, Halt> {
-        let key = checkpoint(&unit.component, image, step, run).map_err(Halt::Error)?;
+        let key = checkpoint(&unit.component, image, overlay, step, run).map_err(Halt::Error)?;
         let step = StepId::try_from(step.to_owned())
             .map_err(|e| Halt::Error(ExecutionError::Invalid(e.to_string())))?;
         let status = self.storage.step_status(self.campaign, &key).await?;
@@ -339,7 +377,7 @@ impl<H: Host> Session<'_, H> {
             // Étape nouvelle, interrompue, ou dont la preuve est altérée.
             StepDecision::Run { .. } => {}
         }
-        let Some(issue) = self.run_step(unit, image, &step).await? else {
+        let Some(issue) = self.run_step(unit, image, &step, overlay).await? else {
             self.exhausted = true;
             return Ok(None);
         };
@@ -352,6 +390,7 @@ impl<H: Host> Session<'_, H> {
             image: image.clone(),
             run,
             issue,
+            overlay: overlay.cloned(),
         };
         let bytes = serde_json::to_vec(&record)
             .map_err(|e| Halt::Error(ExecutionError::Invalid(e.to_string())))?;
@@ -394,7 +433,7 @@ impl<H: Host> Session<'_, H> {
         let step = prepare_step_for(unit.tool);
         let key = (unit.component.clone(), step);
         if !self.prepared.contains_key(&key) {
-            let done = self.record(unit, image, step, 1).await?;
+            let done = self.record(unit, image, step, 1, None).await?;
             self.prepared.insert(key.clone(), done);
         }
         let Some(Some((preparation, proof))) = self.prepared.get(&key).cloned() else {
@@ -417,7 +456,9 @@ impl<H: Host> Session<'_, H> {
             }
             StepIssue::Ran { .. } => {}
         }
-        let Some((record, evidence)) = self.record(unit, image, step_for(unit.tool), run).await?
+        let Some((record, evidence)) = self
+            .record(unit, image, step_for(unit.tool), run, unit.overlay.as_ref())
+            .await?
         else {
             return Ok(Attempt::BudgetExhausted);
         };
@@ -432,12 +473,25 @@ impl<H: Host> Session<'_, H> {
         })
     }
 
-    async fn run_all(&mut self) -> Result<Runs, Halt> {
+    /// Exécutions des outils du plan, puis des lots complémentaires.
+    async fn run_all(&mut self) -> Result<(Runs, Runs), Halt> {
         let units = units(&self.plan);
+        let extra = supplement_units(&self.plan, &units);
         let mut runs = Runs::new();
         for unit in &units {
             let first = self.attempt(unit, 1).await?;
             runs.insert(
+                (unit.component.clone(), unit.tool),
+                ToolRuns {
+                    first,
+                    second: None,
+                },
+            );
+        }
+        let mut supplements = Runs::new();
+        for unit in &extra {
+            let first = self.attempt(unit, 1).await?;
+            supplements.insert(
                 (unit.component.clone(), unit.tool),
                 ToolRuns {
                     first,
@@ -472,7 +526,18 @@ impl<H: Host> Session<'_, H> {
                 }
             }
         }
-        Ok(runs)
+        // Lots : confirmation de leurs échecs seulement.
+        for unit in &extra {
+            let key = (unit.component.clone(), unit.tool);
+            let missing = supplements.get(&key).is_some_and(|r| r.second.is_none());
+            if missing && repeat(unit, true, &supplements) {
+                let second = self.attempt(unit, 2).await?;
+                if let Some(r) = supplements.get_mut(&key) {
+                    r.second = Some(second);
+                }
+            }
+        }
+        Ok((runs, supplements))
     }
 }
 
@@ -532,13 +597,14 @@ async fn drive<H: Host, A: Advisors>(
         pulled: BTreeSet::new(),
         prepared: BTreeMap::new(),
     };
-    let runs = session.run_all().await?;
+    let (runs, supplements) = session.run_all().await?;
     let requirements = extract(&specifications(storage, record.version).await?);
     let mut result = assess(&Assessment {
         campaign: id,
         plan: &session.plan,
         plan_sha256: &stored.sha256,
         runs: &runs,
+        supplements: &supplements,
         requirements: &requirements,
         budget: BudgetUse {
             allowed_seconds: session.allowed().as_secs(),

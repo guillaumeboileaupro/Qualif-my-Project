@@ -72,6 +72,7 @@ fn qualify(runner: &Runner, fixture: &str) -> Qualified {
                 step: step(id),
                 limits: LIMITS,
                 deps_archive: Some(&archive),
+                overlay: None,
             })
             .unwrap_or_else(|e| panic!("{id}: {e}"))
     };
@@ -199,6 +200,7 @@ fn checks_without_preparation_are_not_run() {
                 step: &step,
                 limits: LIMITS,
                 deps_archive: Some(&tmp.path().join("absent.tar")),
+                overlay: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
@@ -265,6 +267,7 @@ fn failed_project_installation_makes_tests_and_audit_not_run() {
                 step,
                 limits: LIMITS,
                 deps_archive: Some(&archive),
+                overlay: None,
             })
             .unwrap_or_else(|e| panic!("{id}: {e}"))
     };
