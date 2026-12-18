@@ -4,8 +4,9 @@
 //!   Ollama : les fournisseurs cloud d'abord, le local en repli.
 //! - Un fournisseur épuisé (quota), injoignable ou non pris en charge est écarté pour le reste de
 //!   la campagne ; le suivant prend le relais. Sans fournisseur, les étapes IA sont suspendues et
-//!   les contrôles restants listés comme non examinés. Le résultat déterministe est publié dans
-//!   tous les cas.
+//!   les contrôles restants listés comme non examinés. Si un fournisseur peut revenir (quota,
+//!   indisponibilité), la campagne est mise en pause pour reprendre ces seules étapes ; sinon
+//!   (non pris en charge, non configuré, budget) le résultat déterministe est publié.
 //! - Confrontation ciblée : un risque élevé, ou une anomalie jugée fausse, est soumis à un second
 //!   fournisseur ; une divergence est signalée.
 //! - Chaque appel est un checkpoint dont la preuve est l'enregistrement (prompt et réponse) : une
@@ -38,6 +39,25 @@ pub const MAX_SUBJECTS: usize = 12;
 const CALL_TIMEOUT: Duration = Duration::from_mins(3);
 /// Temps restant en dessous duquel aucun appel n'est lancé.
 const MIN_CALL: Duration = Duration::from_secs(10);
+/// Délai de la découverte du modèle d'un fournisseur.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Issue de l'analyse IA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiOutcome {
+    /// Analyse terminée, ou arrêtée pour une raison définitive (budget, plafond, fournisseurs non
+    /// pris en charge ou non configurés) : le résultat peut être publié.
+    Done,
+    /// Des contrôles n'ont pu être examinés faute de fournisseur disponible (quota épuisé,
+    /// injoignable) : la campagne est mise en pause, et la reprise ne refait que les étapes IA
+    /// ouvertes. Retirer le fournisseur du plan permet de terminer sans lui.
+    Suspended,
+}
+
+/// Échec passager : une reprise ultérieure peut aboutir.
+const fn transient(failure: AiFailure) -> bool {
+    matches!(failure, AiFailure::QuotaExhausted | AiFailure::Unavailable)
+}
 
 /// Enregistrement d'un appel : preuve conservée en artefact, et valeur du cache.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,9 +280,9 @@ pub async fn review<A: Advisors>(
     policy: &AiPolicy,
     result: &mut CampaignResult,
     remaining: Duration,
-) -> Result<(), StorageError> {
+) -> Result<AiOutcome, StorageError> {
     if policy.providers.is_empty() {
-        return Ok(());
+        return Ok(AiOutcome::Done);
     }
     let mut r = Review {
         storage,
@@ -278,15 +298,30 @@ pub async fn review<A: Advisors>(
         replayed: Duration::ZERO,
         out_of_budget: false,
     };
+    let subjects = subjects(&result.controls);
+    // Découverte seulement s'il y a à examiner, et bornée par le temps restant.
     for &provider in &policy.providers {
-        match advisors.model(provider).await {
+        if subjects.is_empty() {
+            break;
+        }
+        let time_left = r.time_left();
+        if time_left < MIN_CALL {
+            r.out_of_budget = true;
+            break;
+        }
+        match advisors
+            .model(provider, DISCOVERY_TIMEOUT.min(time_left))
+            .await
+        {
             Ok(model) => r.usable.push((provider, model)),
             Err(failure) => r.issue(provider, failure),
         }
     }
     let mut assessments = Vec::new();
     let mut unreviewed = Vec::new();
-    for (index, control) in subjects(&result.controls).into_iter().enumerate() {
+    // Contrôles laissés sans avis faute de fournisseur (ni budget, ni plafond en cause).
+    let mut stranded = false;
+    for (index, control) in subjects.into_iter().enumerate() {
         let text = prompt(result.commit_sha.as_str(), control);
         let primary = if index < MAX_SUBJECTS && !r.out_of_budget {
             r.first_answer(&control.id, &text, None).await?
@@ -294,6 +329,7 @@ pub async fn review<A: Advisors>(
             None
         };
         let Some(primary) = primary else {
+            stranded |= index < MAX_SUBJECTS && !r.out_of_budget;
             unreviewed.push(control.id.clone());
             continue;
         };
@@ -327,6 +363,11 @@ pub async fn review<A: Advisors>(
             unreviewed: u32::try_from(unreviewed.len()).unwrap_or(u32::MAX),
         });
     }
+    let outcome = if stranded && r.issues.iter().any(|i| transient(i.failure)) {
+        AiOutcome::Suspended
+    } else {
+        AiOutcome::Done
+    };
     result.ai = Some(AiReview {
         assessments,
         unreviewed,
@@ -334,7 +375,7 @@ pub async fn review<A: Advisors>(
         calls: r.calls,
         cache_hits: r.cache_hits,
     });
-    Ok(())
+    Ok(outcome)
 }
 
 #[cfg(test)]

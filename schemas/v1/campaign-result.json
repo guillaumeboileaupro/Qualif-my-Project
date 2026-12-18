@@ -143,6 +143,11 @@
           "const": "not_supported"
         },
         {
+          "description": "Fournisseur prévu au plan mais non configuré (Ollama sans adresse ni modèle).",
+          "type": "string",
+          "const": "not_configured"
+        },
+        {
           "description": "Fournisseur injoignable, modèle absent ou délai dépassé.",
           "type": "string",
           "const": "unavailable"

@@ -27,9 +27,13 @@ pub const MAX_ANOMALIES: usize = 20;
 
 /// Fournisseurs IA, vus de l'orchestrateur.
 pub trait Advisors: Sync {
-    /// Modèle exact du fournisseur (nom et empreinte), ou la raison de son indisponibilité.
-    fn model(&self, provider: AiProvider)
-    -> impl Future<Output = Result<String, AiFailure>> + Send;
+    /// Modèle exact du fournisseur (nom et empreinte), ou la raison de son indisponibilité,
+    /// `timeout` au plus.
+    fn model(
+        &self,
+        provider: AiProvider,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<String, AiFailure>> + Send;
 
     /// Envoie un prompt et renvoie le texte brut de la réponse, `timeout` au plus.
     fn ask(
@@ -47,11 +51,11 @@ pub struct LocalAdvisors {
 }
 
 impl Advisors for LocalAdvisors {
-    async fn model(&self, provider: AiProvider) -> Result<String, AiFailure> {
+    async fn model(&self, provider: AiProvider, timeout: Duration) -> Result<String, AiFailure> {
         match (provider, &self.ollama) {
             (AiProvider::ClaudeCode | AiProvider::Codex, _) => Err(AiFailure::NotSupported),
-            (AiProvider::Ollama, None) => Err(AiFailure::Unavailable),
-            (AiProvider::Ollama, Some(o)) => o.model_id().await,
+            (AiProvider::Ollama, None) => Err(AiFailure::NotConfigured),
+            (AiProvider::Ollama, Some(o)) => o.model_id(timeout).await,
         }
     }
 
@@ -63,7 +67,7 @@ impl Advisors for LocalAdvisors {
     ) -> Result<String, AiFailure> {
         match (provider, &self.ollama) {
             (AiProvider::ClaudeCode | AiProvider::Codex, _) => Err(AiFailure::NotSupported),
-            (AiProvider::Ollama, None) => Err(AiFailure::Unavailable),
+            (AiProvider::Ollama, None) => Err(AiFailure::NotConfigured),
             (AiProvider::Ollama, Some(o)) => o.generate(prompt, &OUTPUT_SCHEMA, timeout).await,
         }
     }

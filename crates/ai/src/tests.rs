@@ -180,7 +180,9 @@ async fn ollama_is_asked_for_a_structured_deterministic_answer() {
         ollama: Some(ollama::Ollama::new(addr, "qwen:7b").unwrap_or_else(|e| panic!("{e}"))),
     };
     assert_eq!(
-        advisors.model(AiProvider::Ollama).await,
+        advisors
+            .model(AiProvider::Ollama, Duration::from_secs(5))
+            .await,
         Ok("qwen:7b@abc123".to_owned())
     );
     let raw = advisors
@@ -223,7 +225,7 @@ async fn missing_models_errors_and_silence_make_ollama_unavailable() {
     .await;
     let o = ollama::Ollama::new(addr, "qwen:7b").unwrap_or_else(|e| panic!("{e}"));
     let second = Duration::from_secs(5);
-    assert_eq!(o.model_id().await, Err(AiFailure::Unavailable));
+    assert_eq!(o.model_id(second).await, Err(AiFailure::Unavailable));
     assert_eq!(
         o.generate("p", &OUTPUT_SCHEMA, second).await,
         Err(AiFailure::Unavailable)
@@ -234,7 +236,7 @@ async fn missing_models_errors_and_silence_make_ollama_unavailable() {
     );
     let _ = task.await;
     // Plus de serveur : injoignable.
-    assert_eq!(o.model_id().await, Err(AiFailure::Unavailable));
+    assert_eq!(o.model_id(second).await, Err(AiFailure::Unavailable));
     // Serveur muet : délai dépassé.
     let silent = TcpListener::bind("127.0.0.1:0")
         .await
@@ -246,20 +248,36 @@ async fn missing_models_errors_and_silence_make_ollama_unavailable() {
             .await,
         Err(AiFailure::Unavailable)
     );
+    // La découverte du modèle respecte le délai demandé.
+    let start = std::time::Instant::now();
+    assert_eq!(
+        mute.model_id(Duration::from_millis(200)).await,
+        Err(AiFailure::Unavailable)
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test]
 async fn cloud_clis_are_not_supported_and_ollama_needs_a_configuration() {
     let none = LocalAdvisors::default();
     for provider in [AiProvider::ClaudeCode, AiProvider::Codex] {
-        assert_eq!(none.model(provider).await, Err(AiFailure::NotSupported));
+        assert_eq!(
+            none.model(provider, Duration::from_secs(1)).await,
+            Err(AiFailure::NotSupported)
+        );
         assert_eq!(
             none.ask(provider, "p", Duration::from_secs(1)).await,
             Err(AiFailure::NotSupported)
         );
     }
+    // Prévu au plan mais non configuré : échec permanent, pas une indisponibilité passagère.
     assert_eq!(
-        none.model(AiProvider::Ollama).await,
-        Err(AiFailure::Unavailable)
+        none.model(AiProvider::Ollama, Duration::from_secs(1)).await,
+        Err(AiFailure::NotConfigured)
+    );
+    assert_eq!(
+        none.ask(AiProvider::Ollama, "p", Duration::from_secs(1))
+            .await,
+        Err(AiFailure::NotConfigured)
     );
 }

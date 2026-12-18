@@ -232,7 +232,10 @@ Implémenté en T11 :
   - Configuration : `ApiConfig::ollama` (adresse et modèle).
 - **Prompt** : instructions fixes, puis les anomalies du contrôle en JSON, signalées comme données non fiables. Aucun fichier du dépôt n'est transmis.
 - **Réponse** : objet `opinion`, `rationale`, `next_check`, validé strictement (champs inconnus refusés, textes bornés et neutralisés). Une réponse invalide est enregistrée et un autre fournisseur est essayé.
-- **Quotas et repli** : un fournisseur épuisé, injoignable ou non pris en charge est écarté pour la campagne, et le suivant prend le relais. Sans fournisseur, les étapes IA sont suspendues : contrôles listés `unreviewed`, limite `ai_suspended`. Le résultat déterministe est publié dans tous les cas.
+- **Quotas et repli** : un fournisseur épuisé, injoignable, non configuré ou non pris en charge est écarté pour la campagne, et le suivant prend le relais. Les contrôles restés sans avis sont listés `unreviewed`, avec la limite `ai_suspended`.
+  - Échec passager (`quota_exhausted`, `unavailable`) : rien n'est publié et la campagne passe en pause. La reprise relit les étapes déterministes et les avis déjà rendus depuis leurs checkpoints ; seuls les avis manquants sont redemandés. Pour conclure sans ce fournisseur : réviser le plan en pause pour le retirer (restriction, sans nouvelle permission), puis approuver et reprendre.
+  - Échec durable (`not_configured`, `not_supported`) ou limite atteinte (contrôles au-delà de 12, appels ou temps épuisés) : le résultat déterministe est publié sans ces avis, une reprise n'y changerait rien.
+- **Découverte des modèles** : seulement s'il y a des contrôles à examiner et du temps restant, bornée à 10 secondes et au temps restant.
 - **Confrontation ciblée** : un contrôle à risque élevé, ou une anomalie jugée fausse, est soumis à un second fournisseur. Une divergence est signalée (`divergent`).
 - **Reprise et preuves** : chaque appel est un checkpoint. Sa preuve est l'enregistrement : prompt envoyé, modèle et réponse. Une reprise ne refait pas un appel terminé.
 - **Cache** (migration 0005, `ai_cache`) : la clé est le SHA-256 de la version du prompt, du fournisseur, du modèle exact et du prompt, qui porte le SHA du dépôt et le contexte.

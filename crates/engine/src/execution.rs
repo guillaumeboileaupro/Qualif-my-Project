@@ -547,7 +547,7 @@ async fn drive<H: Host, A: Advisors>(
         },
     });
     // Avis IA consultatifs, à part : les statuts déterministes sont déjà fixés.
-    advice::review(
+    let outcome = advice::review(
         storage,
         advisors,
         &session.plan.ai,
@@ -555,6 +555,10 @@ async fn drive<H: Host, A: Advisors>(
         session.remaining(),
     )
     .await?;
+    if outcome == advice::AiOutcome::Suspended {
+        // Fournisseur IA à reprendre : rien n'est publié, les étapes faites sont gardées.
+        return Err(Halt::Pause);
+    }
     storage.complete_campaign(id, &result).await?;
     Ok(())
 }

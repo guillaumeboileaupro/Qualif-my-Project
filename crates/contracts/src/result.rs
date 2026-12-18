@@ -310,6 +310,8 @@ pub struct AiAssessment {
 pub enum AiFailure {
     /// Fournisseur non pris en charge par cette version (CLI cloud : décision D1 non confirmée).
     NotSupported,
+    /// Fournisseur prévu au plan mais non configuré (Ollama sans adresse ni modèle).
+    NotConfigured,
     /// Fournisseur injoignable, modèle absent ou délai dépassé.
     Unavailable,
     /// Quota de l'abonnement épuisé.

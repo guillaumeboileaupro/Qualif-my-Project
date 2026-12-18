@@ -44,11 +44,11 @@ impl Ollama {
         })
     }
 
-    /// Nom et empreinte du modèle installé.
+    /// Nom et empreinte du modèle installé, `timeout` au plus (10 s au plus).
     ///
     /// # Errors
     /// [`AiFailure::Unavailable`] : serveur injoignable ou modèle absent.
-    pub async fn model_id(&self) -> Result<String, AiFailure> {
+    pub async fn model_id(&self, timeout: Duration) -> Result<String, AiFailure> {
         #[derive(Deserialize)]
         struct Tags {
             models: Vec<Tag>,
@@ -58,7 +58,9 @@ impl Ollama {
             name: String,
             digest: String,
         }
-        let (status, body) = self.request("GET", "/api/tags", None, TAGS_TIMEOUT).await?;
+        let (status, body) = self
+            .request("GET", "/api/tags", None, timeout.min(TAGS_TIMEOUT))
+            .await?;
         if status != 200 {
             return Err(AiFailure::Unavailable);
         }

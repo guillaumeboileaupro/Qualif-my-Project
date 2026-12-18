@@ -35,6 +35,7 @@ struct Fake {
     defaults: BTreeMap<AiProvider, Reply>,
     scripted: Mutex<BTreeMap<AiProvider, VecDeque<Reply>>>,
     calls: Mutex<Vec<AiProvider>>,
+    discoveries: Mutex<u32>,
 }
 
 #[expect(
@@ -65,6 +66,10 @@ impl Fake {
     fn calls(&self) -> Vec<AiProvider> {
         self.calls.lock().map(|c| c.clone()).unwrap_or_default()
     }
+
+    fn discoveries(&self) -> u32 {
+        self.discoveries.lock().map(|d| *d).unwrap_or_default()
+    }
 }
 
 impl Fake {
@@ -91,12 +96,18 @@ impl Advisors for Fake {
     fn model(
         &self,
         provider: AiProvider,
+        timeout: Duration,
     ) -> impl std::future::Future<Output = Result<String, AiFailure>> + Send {
+        assert!(timeout <= Duration::from_secs(10), "{timeout:?}");
+        if let Ok(mut d) = self.discoveries.lock() {
+            *d += 1;
+        }
+        // Fournisseur sans modèle programmé : prévu au plan mais non configuré.
         std::future::ready(
             self.models
                 .get(&provider)
                 .cloned()
-                .unwrap_or(Err(AiFailure::Unavailable)),
+                .unwrap_or(Err(AiFailure::NotConfigured)),
         )
     }
 
@@ -214,21 +225,34 @@ fn policy(providers: &[AiProvider]) -> AiPolicy {
 
 const HOUR: Duration = Duration::from_hours(1);
 
+/// Analyse qui doit aboutir.
 async fn run<A: Advisors>(
     storage: &Storage,
     advisors: &A,
     providers: &[AiProvider],
     result: &mut CampaignResult,
 ) -> AiReview {
+    let (review, outcome) = run_with(storage, advisors, providers, result).await;
+    assert_eq!(outcome, AiOutcome::Done);
+    review
+}
+
+async fn run_with<A: Advisors>(
+    storage: &Storage,
+    advisors: &A,
+    providers: &[AiProvider],
+    result: &mut CampaignResult,
+) -> (AiReview, AiOutcome) {
     let before = result.controls.clone();
-    ok(review(storage, advisors, &policy(providers), result, HOUR).await);
+    let outcome = ok(review(storage, advisors, &policy(providers), result, HOUR).await);
     // Jamais un statut, une raison ou une anomalie modifiés.
     assert_eq!(result.controls, before);
     assert!(result.limits.contains(&Limit::AiAdvisoryOnly));
-    result
+    let review = result
         .ai
         .clone()
-        .unwrap_or_else(|| panic!("analyse absente"))
+        .unwrap_or_else(|| panic!("analyse absente"));
+    (review, outcome)
 }
 
 fn primaries(review: &AiReview) -> Vec<(&str, AiProvider)> {
@@ -237,6 +261,17 @@ fn primaries(review: &AiReview) -> Vec<(&str, AiProvider)> {
         .iter()
         .map(|a| (a.control.as_str(), a.primary.provider))
         .collect()
+}
+
+#[tokio::test]
+async fn without_anomalies_no_provider_is_even_discovered() {
+    let e = env().await;
+    let id = campaign(&e.storage).await;
+    let mut r = result(id, vec![control("C4", Risk::Low, 0)]);
+    let fake = Fake::default().with(AiProvider::Ollama, answer("likely_real"));
+    let ai = run(&e.storage, &fake, &[AiProvider::Ollama], &mut r).await;
+    assert_eq!(fake.discoveries(), 0);
+    assert!(ai.assessments.is_empty() && ai.unreviewed.is_empty());
 }
 
 #[tokio::test]
@@ -315,31 +350,26 @@ async fn an_exhausted_quota_falls_back_to_the_next_provider() {
 #[tokio::test]
 async fn without_any_provider_left_ai_steps_are_suspended() {
     let e = env().await;
-    for (providers, fake, issue) in [
-        (
-            vec![AiProvider::Ollama],
-            Fake::default().with(AiProvider::Ollama, Err(AiFailure::Unavailable)),
-            AiFailure::Unavailable,
-        ),
-        // CLI cloud : jamais appelées par cette version (D1).
-        (
-            vec![AiProvider::ClaudeCode],
-            Fake::default(),
-            AiFailure::Unavailable,
-        ),
-    ] {
+    // Fournisseur qui peut revenir : étapes suspendues, la campagne sera mise en pause.
+    for failure in [AiFailure::Unavailable, AiFailure::QuotaExhausted] {
+        let fake = Fake::default().with(AiProvider::Ollama, Err(failure));
         let id = campaign(&e.storage).await;
         let mut r = standard(id);
-        let ai = run(&e.storage, &fake, &providers, &mut r).await;
+        let (ai, outcome) = run_with(&e.storage, &fake, &[AiProvider::Ollama], &mut r).await;
+        assert_eq!(outcome, AiOutcome::Suspended, "{failure:?}");
         assert!(ai.assessments.is_empty());
         assert_eq!(ai.unreviewed, ["C1", "C2", "C3"]);
         assert!(r.limits.contains(&Limit::AiSuspended { unreviewed: 3 }));
-        assert_eq!(ai.provider_issues[0].failure, issue);
-        assert!(
-            fake.calls().len() <= 1,
-            "un fournisseur en echec est ecarte"
-        );
+        assert_eq!(ai.provider_issues[0].failure, failure);
+        assert_eq!(fake.calls().len(), 1, "un fournisseur en echec est ecarte");
     }
+    // Fournisseur absent pour de bon (non configuré) : résultat publié sans avis.
+    let id = campaign(&e.storage).await;
+    let mut r = standard(id);
+    let ai = run(&e.storage, &Fake::default(), &[AiProvider::Ollama], &mut r).await;
+    assert_eq!(ai.unreviewed, ["C1", "C2", "C3"]);
+    assert_eq!(ai.provider_issues[0].failure, AiFailure::NotConfigured);
+    // CLI cloud : jamais appelées par cette version (D1), résultat publié sans avis.
     let id = campaign(&e.storage).await;
     let mut r = standard(id);
     let ai = run(
@@ -474,11 +504,13 @@ async fn answers_are_cached_by_sha_context_and_model_across_campaigns() {
 async fn a_resumed_review_does_not_repeat_finished_calls() {
     let e = env().await;
     let id = campaign(&e.storage).await;
-    // Première passe interrompue : Ollama injoignable après le premier avis.
+    // Première passe suspendue : Ollama injoignable après le premier avis.
     let fake = Fake::default()
         .with(AiProvider::Ollama, Err(AiFailure::Unavailable))
         .script(AiProvider::Ollama, vec![answer("likely_real")]);
-    let first = run(&e.storage, &fake, &[AiProvider::Ollama], &mut standard(id)).await;
+    let (first, outcome) =
+        run_with(&e.storage, &fake, &[AiProvider::Ollama], &mut standard(id)).await;
+    assert_eq!(outcome, AiOutcome::Suspended);
     assert_eq!(primaries(&first), [("C1", AiProvider::Ollama)]);
     assert_eq!(first.unreviewed, ["C2", "C3"]);
     // Reprise : C1 relu depuis sa preuve, seuls C2 et C3 sont demandés.
@@ -492,21 +524,26 @@ async fn a_resumed_review_does_not_repeat_finished_calls() {
 #[tokio::test]
 async fn calls_subjects_and_time_are_bounded() {
     let e = env().await;
-    let fake = Fake::default().with(AiProvider::Ollama, answer("likely_real"));
     // Plus de contrôles que la limite : les derniers ne sont pas examinés.
     let id = campaign(&e.storage).await;
     let many = (0..MAX_SUBJECTS + 3)
         .map(|i| control(&format!("C{i}"), Risk::Medium, 1))
         .collect();
+    // Claude Code injoignable, Ollama répond : les contrôles hors limite ne suspendent pas la
+    // campagne, une reprise n'y changerait rien.
+    let fallback = Fake::default()
+        .with(AiProvider::ClaudeCode, Err(AiFailure::Unavailable))
+        .with(AiProvider::Ollama, answer("likely_real"));
     let ai = run(
         &e.storage,
-        &fake,
-        &[AiProvider::Ollama],
+        &fallback,
+        &[AiProvider::ClaudeCode, AiProvider::Ollama],
         &mut result(id, many),
     )
     .await;
     assert_eq!(ai.assessments.len(), MAX_SUBJECTS);
     assert_eq!(ai.unreviewed.len(), 3);
+    assert_eq!(ai.provider_issues[0].failure, AiFailure::Unavailable);
     // Claude Code et Codex répondent toujours hors schéma, Ollama correctement : trois appels
     // par contrôle, plafonnés ; les derniers contrôles ne sont pas examinés.
     let id = campaign(&e.storage).await;
@@ -531,6 +568,29 @@ async fn calls_subjects_and_time_are_bounded() {
     assert_eq!(ai.calls, MAX_AI_CALLS);
     assert_eq!(three.calls().len(), MAX_AI_CALLS as usize);
     assert_eq!((ai.assessments.len(), ai.unreviewed.len()), (8, 4));
+    // Même plafond atteint avec un quota épuisé : pas de pause, une reprise ne rendrait pas
+    // d'appel.
+    let id = campaign(&e.storage).await;
+    let quota = Fake::default()
+        .with(AiProvider::ClaudeCode, Err(AiFailure::QuotaExhausted))
+        .with(AiProvider::Codex, Ok("{}".to_owned()))
+        .with(AiProvider::Ollama, answer("likely_real"));
+    let medium = (0..MAX_SUBJECTS)
+        .map(|i| control(&format!("Q{i}"), Risk::Medium, 1))
+        .collect();
+    let ai = run(
+        &e.storage,
+        &quota,
+        &[
+            AiProvider::ClaudeCode,
+            AiProvider::Codex,
+            AiProvider::Ollama,
+        ],
+        &mut result(id, medium),
+    )
+    .await;
+    assert_eq!(ai.calls, MAX_AI_CALLS);
+    assert_eq!((ai.assessments.len(), ai.unreviewed.len()), (11, 1));
     // Temps du plan épuisé : aucun appel, budget signalé.
     let id = campaign(&e.storage).await;
     let mut late = standard(id);
@@ -544,6 +604,7 @@ async fn calls_subjects_and_time_are_bounded() {
     )
     .await);
     assert!(quiet.calls().is_empty());
+    assert_eq!(quiet.discoveries(), 0, "aucune decouverte hors budget");
     assert!(late.budget.exhausted && late.limits.contains(&Limit::BudgetExhausted));
     assert_eq!(late.ai.map(|a| a.unreviewed.len()), Some(3));
 }
