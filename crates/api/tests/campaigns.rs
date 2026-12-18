@@ -167,6 +167,13 @@ async fn only_the_exact_plan_read_can_be_approved_once() {
     assert_eq!(status, StatusCode::OK, "{approved}");
     assert_valid("campaign", &approved);
     assert_eq!(approved["state"], "running");
+    // Approbation répétée pendant l'exécution : sans effet, et l'API reste disponible.
+    let (status, again) = approve(&env, &campaign, &revised["planning"]["sha256"]).await;
+    assert_eq!(
+        (status, &again["state"]),
+        (StatusCode::OK, &json!("running"))
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(approved["planning"]["approval"]["required"], false);
     assert_eq!(
         approved["planning"]["approval"]["approved_plan_sha256"],

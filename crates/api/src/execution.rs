@@ -80,7 +80,9 @@ impl Executions {
 
     /// Réserve la campagne ; `None` si elle est déjà en cours d'exécution.
     fn claim(&self, id: CampaignId) -> Option<Claim<'_>> {
-        self.ids().insert(id).then_some(Claim {
+        // Verrou relâché avant toute réservation : celle-ci le reprend en se libérant.
+        let inserted = self.ids().insert(id);
+        inserted.then(|| Claim {
             executions: self,
             id,
         })
@@ -151,4 +153,30 @@ pub(crate) fn stop(state: &Arc<AppState>, id: CampaignId) {
             tracing::warn!(campaign = %id.0, %error, "nettoyage");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread};
+
+    use uuid::Uuid;
+
+    use super::*;
+
+    /// Une seconde réservation de la même campagne est refusée sans bloquer le registre.
+    #[test]
+    fn a_second_claim_is_refused_without_deadlock() {
+        let (done, wait) = mpsc::channel();
+        thread::spawn(move || {
+            let executions = Executions::default();
+            let id = CampaignId(Uuid::new_v4());
+            let first = executions.claim(id);
+            let second = executions.claim(id);
+            let refused = first.is_some() && second.is_none() && executions.is_active(id);
+            drop(first);
+            let released = !executions.is_active(id) && executions.claim(id).is_some();
+            let _ = done.send(refused && released);
+        });
+        assert_eq!(wait.recv_timeout(Duration::from_secs(10)), Ok(true));
+    }
 }

@@ -121,7 +121,7 @@ Implémenté en T07 :
   - Production :
     - Une étape de préparation (réseau) installe les dépendances dans `/work/deps`, dans le tmpfs borné.
     - Elle écrit l'archive tar de ce dossier sur sa sortie standard.
-    - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant)>.tar` (dossiers 0700). La taille est bornée par l'espace de travail plus 16 Mio.
+    - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant, image)>.tar` (dossiers 0700). L'image distingue les écosystèmes d'un même dossier (depuis T10). La taille est bornée par l'espace de travail plus 16 Mio.
     - Toute nouvelle préparation supprime d'abord l'archive existante. L'archive n'est conservée que si l'étape réussit. Une préparation refusée, en échec ou trop volumineuse ne laisse donc aucune archive : jamais l'environnement d'une préparation antérieure.
   - Consommation : les étapes suivantes reçoivent l'archive en lecture seule (`/deps.tar`) et le script d'amorce constant la restaure dans leur tmpfs. Une archive n'est jamais extraite sur l'hôte.
   - `runner_release` supprime les archives d'une campagne.
