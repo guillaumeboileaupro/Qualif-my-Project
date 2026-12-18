@@ -28,7 +28,7 @@ use qmp_contracts::{
     },
     plan::ComponentRoot,
 };
-use qmp_domain::CommitSha;
+use qmp_domain::{CommitSha, ImageDigest};
 use qmp_runner::{Deps, Job, Runner, RunnerError, StepRegistry};
 use sha2::{Digest, Sha256};
 
@@ -77,18 +77,25 @@ impl Gateway {
         self.deps_dir.join(campaign.0.to_string())
     }
 
-    /// Archive des dépendances d'un composant pour un SHA ; dossiers créés privés au besoin.
+    /// Archive des dépendances d'un composant pour un SHA et une image ; dossiers créés privés au
+    /// besoin. L'image distingue les écosystèmes d'un même dossier (`pyproject.toml` et
+    /// `package.json` côte à côte) : une préparation n'écrase jamais celle d'un autre.
     fn deps_archive(
         &self,
         campaign: CampaignId,
         sha: &CommitSha,
         component: &ComponentRoot,
+        image: &ImageDigest,
     ) -> Result<PathBuf, Failure> {
         let dir = self.campaign_deps(campaign).join(sha.as_str());
         for d in [self.deps_dir.as_path(), &self.campaign_deps(campaign), &dir] {
             git::create_private_dir(d).map_err(Failure::from)?;
         }
-        let key = hex(&Sha256::digest(component.as_str().as_bytes()));
+        let mut hasher = Sha256::new();
+        hasher.update(component.as_str().as_bytes());
+        hasher.update([0]);
+        hasher.update(image.as_str().as_bytes());
+        let key = hex(&hasher.finalize());
         Ok(dir.join(format!("{key}.tar")))
     }
 
@@ -204,7 +211,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             let deps_archive = match step.deps {
                 Deps::None => None,
                 Deps::Produce | Deps::Consume => {
-                    Some(gateway.deps_archive(*campaign_id, commit_sha, component)?)
+                    Some(gateway.deps_archive(*campaign_id, commit_sha, component, image)?)
                 }
             };
             let report = runner.run(&Job {

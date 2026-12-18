@@ -86,7 +86,7 @@ Implémenté en T05 :
   - Les dossiers de dépendances et de sorties (`node_modules`, `target`, `.venv`, `dist`, `build`...) sont ignorés.
   - Langages sans adaptateur (Go, JVM, Ruby, PHP, .NET, C/C++, Swift, Elixir, Dart) et sources hors de tout composant : signalés `unverified`, jamais exécutés.
   - Les frameworks ne sont repérés que par fichier caractéristique (`manage.py`, `vite.config.*`...), à titre informatif.
-- **Registre** : table statique ordonnée (Python, Node, Rust). Elle donne les manifestes, les lockfiles, les outils par axe, l'image de base et les sources de téléchargement de chaque outil. Robustesse et performances n'ont pas encore d'outil : contrôles `not_verified` (T10).
+- **Registre** : table statique ordonnée (Python, Node, Rust). Elle donne les manifestes, les lockfiles, les outils par axe, l'image de base et les sources de téléchargement de chaque outil. Robustesse et performances réutilisent l'outil de test du composant (T10).
 - **Plan (`crates/engine`)** : listes triées, sans horodatage. La même entrée donne le même JSON et la même empreinte SHA-256.
   - Il explicite composants, contrôles, outils, images, téléchargements, réseau (préparation seulement, tests coupés), budget borné et IA (désactivée par défaut).
   - Un fournisseur cloud exige un consentement explicite.
@@ -121,7 +121,7 @@ Implémenté en T07 :
   - Production :
     - Une étape de préparation (réseau) installe les dépendances dans `/work/deps`, dans le tmpfs borné.
     - Elle écrit l'archive tar de ce dossier sur sa sortie standard.
-    - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant)>.tar` (dossiers 0700). La taille est bornée par l'espace de travail plus 16 Mio.
+    - La passerelle la range sous `<données>/deps/<campagne>/<sha>/<sha256(composant, image)>.tar` (dossiers 0700). L'image distingue les écosystèmes d'un même dossier (depuis T10). La taille est bornée par l'espace de travail plus 16 Mio.
     - Toute nouvelle préparation supprime d'abord l'archive existante. L'archive n'est conservée que si l'étape réussit. Une préparation refusée, en échec ou trop volumineuse ne laisse donc aucune archive : jamais l'environnement d'une préparation antérieure.
   - Consommation : les étapes suivantes reçoivent l'archive en lecture seule (`/deps.tar`) et le script d'amorce constant la restaure dans leur tmpfs. Une archive n'est jamais extraite sur l'hôte.
   - `runner_release` supprime les archives d'une campagne.
@@ -144,7 +144,7 @@ Implémenté en T07 :
   - Ce résumé est produit par un script de la bibliothèque standard (`summarize.py`), exécuté par l'interpréteur de l'image.
   - `python::normalize` le valide strictement : champs inconnus refusés, comptes cohérents avec le code de sortie, textes bornés et neutralisés.
   - Le résultat est une `Observation` : outil, issue (`completed` ou `not_run` et sa raison), comptes de tests, couverture (mesure, sans seuil), constats (échec de test, problème de code, vulnérabilité ; 200 au plus, total conservé).
-  - Toute issue anormale (délai, mémoire, arrêt, sortie tronquée ou inattendue, préparation absente, dépendances du projet non installées, aucun test) donne `not_run`, jamais un constat. Le moteur (T10) en déduira les statuts des contrôles.
+  - Toute issue anormale (délai, mémoire, arrêt, sortie tronquée ou inattendue, préparation absente, dépendances du projet non installées, aucun test) donne `not_run`, jamais un constat. Le moteur (T10) en déduit les statuts des contrôles.
 - **Fixtures de qualification** (`tests/fixtures/qualification`) :
   - un projet aux anomalies connues : test en échec, `B602`, `urllib3` vulnérable ;
   - un projet dont l'installation échoue (tests et audit `not_run`) ;
@@ -197,8 +197,34 @@ Implémenté en T09 :
   - `rust-workspace` : paquet racine qui passe, membre dont le test échoue.
   - `rust-broken-deps` : version de dépendance inexistante. `rust-build-error` : code qui ne compile pas.
 
+Implémenté en T10 :
+- **Déroulé (`crates/engine/src/execution.rs`)** : le moteur exécute le plan approuvé, par la passerelle.
+  - Ordre par risque : tests fonctionnels, audits de dépendances, Bandit, puis les autres. Viennent ensuite la seconde exécution des tests en échec (confirmation), puis la répétition pour la robustesse. Un budget épuisé sacrifie donc d'abord les contrôles les moins prioritaires.
+  - Chaque étape est un checkpoint, propre au composant, à l'image et au rang d'exécution. Sa preuve est un artefact JSON : le rapport complet de la passerelle, ou le code de son refus.
+  - Reprise : une étape terminée dont la preuve est intacte n'est pas rejouée ; l'observation est recalculée depuis la preuve.
+  - Budget de temps fini : la durée des étapes déjà enregistrées compte à la reprise. Le délai de chaque étape est borné par le temps restant ; sous 10 s, plus rien n'est lancé.
+  - Passerelle ou Docker injoignable, ou passerelle saturée : campagne en pause, à reprendre. Tout autre refus est enregistré et laisse les contrôles non vérifiés.
+  - Un plan courant qui élargit l'approbation n'est jamais exécuté.
+- **Verdicts (`verdict.rs`)** : chaque statut porte une raison codée, une justification et ses preuves.
+  - Fonctionnel : `non_conforme` seulement si un échec est reproduit par une seconde exécution identique. Des résultats différents donnent `non_verifie` (`unstable_results`).
+  - Sécurité : un avis publié sur une version installée donne `non_conforme`, sans évaluer son exploitabilité. Un signalement de Bandit seul reste `non_verifie`, à examiner.
+  - Robustesse : des résultats différents sur deux exécutions donnent `non_conforme` ; des résultats identiques ne prouvent que la répétabilité (`non_verifie`).
+  - Performances : durée, temps processeur et pic mémoire (cgroup du conteneur), sans verdict faute de seuil validé.
+  - Un outil sans rapport exploitable ne donne jamais `conforme`.
+  - Les anomalies, les contrôles et les exigences sont triés par risque décroissant. Les limites sont publiées avec le résultat.
+- **Traçabilité (`requirements.rs`)** : règle déterministe, sans interprétation du texte.
+  - Une exigence est une ligne d'un document `specification` qui commence par un identifiant (`F01 : ...`, `| REQ-12 | ...`). 500 au plus ; le surplus et les doublons sont signalés.
+  - Un test est lié si son nom porte l'identifiant (`test_f01_...`). Une exigence est `conforme` si tous ses tests liés réussissent et qu'aucun échec n'a pu être masqué.
+  - Une exigence inférée et non validée reste `non_verifie`, même si ses tests réussissent.
+  - `npm test` ne nomme pas ses tests : aucun lien possible, limite signalée.
+- **Résultat** : un artefact JSON (`campaign-result.json`), référencé par la table `campaign_results` (migration 0004) et supprimé par la purge. Il est enregistré dans la transaction qui termine la campagne. Les entités REQUIREMENT, CONTROL, TRACE et RESULT du modèle sont dans cet artefact, pas dans des tables.
+- **API** : l'approbation et la reprise lancent la campagne en arrière-plan, une seule exécution à la fois par campagne.
+  - `cancel` n'est possible que depuis `running`. Il arrête le conteneur en cours (ordre répété jusqu'à la fin de l'exécution), puis supprime les dépendances préparées.
+  - `results` répond 409 (`invalid_state`) tant qu'il n'y a pas de résultat.
+  - Au démarrage, le processus serveur devra appeler `Storage::pause_interrupted` : une campagne interrompue repasse en pause. Ce binaire n'existe pas encore.
+
 ## Contrats REST proposés
-POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
+POST /v1/projects ; POST /v1/projects/{id}/documents ; POST /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/results (T10) ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 
 ## Adaptateurs
 Interface detect/plan/run/normalize. Python : pytest/coverage, pip-audit, Bandit ; JS/TS : scripts de test existants, couverture native, audit dépendances ; Rust : cargo test, cargo audit, couverture compatible. Outils candidats, pas de versions ni disponibilité garanties. Réutiliser les outils existants, tests de mutation et benchmarks ciblés selon support. Pas de commande issue de l'IA exécutée sans validation structurée.

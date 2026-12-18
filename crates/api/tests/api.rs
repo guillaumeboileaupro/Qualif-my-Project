@@ -172,6 +172,7 @@ async fn every_documented_route_requires_the_token() {
         (Method::POST, format!("/v1/campaigns/{PROJECT}/approve")),
         (Method::POST, format!("/v1/campaigns/{PROJECT}/resume")),
         (Method::POST, format!("/v1/campaigns/{PROJECT}/cancel")),
+        (Method::GET, format!("/v1/campaigns/{PROJECT}/results")),
         (Method::GET, format!("/v1/campaigns/{PROJECT}/export")),
         (Method::DELETE, format!("/v1/campaigns/{PROJECT}")),
         (Method::GET, "/v1/unknown".to_owned()),

@@ -99,19 +99,25 @@ fn automatic_plan_is_explicit_for_a_mixed_repository() {
     assert_eq!(p.unverified.len(), 1);
     assert_eq!(p.unverified[0].language, Language::Jvm);
     assert!(p.controls.iter().all(|c| c.component.as_str() != "legacy"));
-    // Robustesse et performances : pas d'outil enregistré, non vérifiées et jamais exécutées.
-    let not_verified = p
-        .controls
-        .iter()
-        .filter(|c| c.status == PlannedStatus::NotVerified)
-        .count();
-    assert_eq!(not_verified, 3 * 2);
+    // Robustesse et performances : mesurées avec l'outil de test du composant (T10).
     assert!(
         p.controls
             .iter()
-            .filter(|c| c.status == PlannedStatus::NotVerified)
-            .all(|c| c.tool.is_none() && matches!(c.axis, Axis::Robustness | Axis::Performance))
+            .all(|c| c.status == PlannedStatus::Planned && c.tool.is_some())
     );
+    for axis in [Axis::Robustness, Axis::Performance] {
+        let tools: Vec<_> = p
+            .controls
+            .iter()
+            .filter(|c| c.axis == axis)
+            .filter_map(|c| c.tool)
+            .collect();
+        assert_eq!(
+            tools,
+            [Tool::CargoTest, Tool::Pytest, Tool::NpmTest],
+            "{axis:?}"
+        );
+    }
     let tools: Vec<Tool> = p.tools.iter().map(|t| t.tool).collect();
     assert_eq!(
         tools,

@@ -343,3 +343,15 @@ fn oversized_truncated_or_abnormal_runs_are_not_run() {
         not_run(NotRunReason::TimedOut)
     );
 }
+
+#[test]
+fn passed_names_are_read_without_changing_the_counts() {
+    let header = TEST_HEADER.replace("101}", r#"101,"usage":{"cpu_ms":7,"memory_peak_bytes":9}}"#);
+    let body = format!("{TEST_BODY}test tests::f01_sums ... ok\n");
+    let o = normalize(Tool::CargoTest, &report(&out(&header, &body)));
+    let without = normalize(Tool::CargoTest, &report(&out(TEST_HEADER, TEST_BODY)));
+    assert_eq!(o.passed_tests, ["tests::f01_sums"]);
+    assert_eq!((o.tests, &o.findings), (without.tests, &without.findings));
+    assert_eq!(o.usage.and_then(|u| u.cpu_ms), Some(7));
+    assert_eq!(without.usage, None);
+}

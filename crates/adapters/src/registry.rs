@@ -21,7 +21,8 @@ pub struct AdapterSpec {
     pub language: Language,
     /// Fichiers caractéristiques d'un framework, à la racine du composant.
     pub frameworks: &'static [(&'static str, Framework)],
-    /// Outils par axe. Un axe absent n'a pas d'outil déterministe : contrôle non vérifié.
+    /// Outils par axe. Robustesse et performances réutilisent l'outil de test : répétition à
+    /// l'identique et mesures de ressources. Un axe absent n'a pas d'outil déterministe : contrôle non vérifié.
     pub tools: &'static [(Axis, Tool)],
     /// Image de base (référence sans étiquette).
     pub image: &'static str,
@@ -94,6 +95,8 @@ pub static REGISTRY: [AdapterSpec; 3] = [
         frameworks: &[("manage.py", Framework::Django)],
         tools: &[
             (Axis::Functional, Tool::Pytest),
+            (Axis::Robustness, Tool::Pytest),
+            (Axis::Performance, Tool::Pytest),
             (Axis::Security, Tool::PipAudit),
             (Axis::Security, Tool::Bandit),
         ],
@@ -137,6 +140,8 @@ pub static REGISTRY: [AdapterSpec; 3] = [
         ],
         tools: &[
             (Axis::Functional, Tool::NpmTest),
+            (Axis::Robustness, Tool::NpmTest),
+            (Axis::Performance, Tool::NpmTest),
             (Axis::Security, Tool::NpmAudit),
         ],
         image: "docker.io/library/node",
@@ -152,6 +157,8 @@ pub static REGISTRY: [AdapterSpec; 3] = [
         frameworks: &[("tauri.conf.json", Framework::Tauri)],
         tools: &[
             (Axis::Functional, Tool::CargoTest),
+            (Axis::Robustness, Tool::CargoTest),
+            (Axis::Performance, Tool::CargoTest),
             (Axis::Security, Tool::CargoAudit),
         ],
         image: "docker.io/library/rust",

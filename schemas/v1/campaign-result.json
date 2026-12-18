@@ -1,0 +1,1366 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/campaign-result.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CampaignResult",
+  "description": "Résultat complet d'une campagne.",
+  "type": "object",
+  "properties": {
+    "budget": {
+      "$ref": "#/$defs/BudgetUse"
+    },
+    "campaign_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "controls": {
+      "description": "Triés par risque décroissant, puis dans l'ordre du plan.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ControlResult"
+      }
+    },
+    "controls_summary": {
+      "$ref": "#/$defs/StatusCounts"
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Limit"
+      }
+    },
+    "plan_sha256": {
+      "description": "Empreinte du plan exécuté.",
+      "$ref": "#/$defs/ArtifactRef"
+    },
+    "requirements": {
+      "description": "Triées par risque décroissant, puis dans l'ordre des documents.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RequirementResult"
+      }
+    },
+    "requirements_summary": {
+      "$ref": "#/$defs/StatusCounts"
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnverifiedTechnology"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "campaign_id",
+    "commit_sha",
+    "plan_sha256",
+    "controls_summary",
+    "requirements_summary",
+    "controls",
+    "requirements",
+    "unverified",
+    "limits",
+    "budget"
+  ],
+  "$defs": {
+    "Anomaly": {
+      "description": "Anomalie rapportée par un outil.",
+      "type": "object",
+      "properties": {
+        "confirmation": {
+          "$ref": "#/$defs/Confirmation"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        },
+        "risk": {
+          "$ref": "#/$defs/Risk"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "finding",
+        "risk",
+        "confirmation"
+      ]
+    },
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Axis": {
+      "description": "Axe de qualification (F05, F06).",
+      "type": "string",
+      "enum": [
+        "functional",
+        "security",
+        "robustness",
+        "performance"
+      ]
+    },
+    "BudgetUse": {
+      "description": "Budget de temps : accordé par le plan, consommé par les étapes.",
+      "type": "object",
+      "properties": {
+        "allowed_seconds": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exhausted": {
+          "type": "boolean"
+        },
+        "used_seconds": {
+          "description": "Durée cumulée des étapes enregistrées.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "allowed_seconds",
+        "used_seconds",
+        "exhausted"
+      ]
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ComponentRoot": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(\\.|(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*)$"
+    },
+    "Confirmation": {
+      "description": "Solidité d'une anomalie.",
+      "oneOf": [
+        {
+          "description": "Reproduite à l'identique par deux exécutions indépendantes.",
+          "type": "string",
+          "const": "reproduced"
+        },
+        {
+          "description": "Avis publié pour la version exacte de la dépendance. L'exploitabilité dans le projet n'est\npas évaluée.",
+          "type": "string",
+          "const": "published_advisory"
+        },
+        {
+          "description": "Non confirmée : signalée une seule fois, ou par analyse statique seulement.",
+          "type": "string",
+          "const": "unconfirmed"
+        }
+      ]
+    },
+    "ControlResult": {
+      "description": "Résultat d'un contrôle du plan.",
+      "type": "object",
+      "properties": {
+        "anomalies": {
+          "description": "Triées par risque décroissant.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Anomaly"
+          }
+        },
+        "anomalies_total": {
+          "description": "Anomalies rapportées par l'outil, y compris celles au-delà de la liste.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "axis": {
+          "$ref": "#/$defs/Axis"
+        },
+        "component": {
+          "$ref": "#/$defs/ComponentRoot"
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Coverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dependencies": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "evidence": {
+          "description": "Enregistrements d'étapes (artefacts) sur lesquels repose le statut.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          }
+        },
+        "id": {
+          "description": "Identifiant dans cette campagne : rang du contrôle dans le plan (`C1`, `C2`...).",
+          "type": "string"
+        },
+        "justification": {
+          "description": "Explication lisible du statut.",
+          "type": "string"
+        },
+        "measures": {
+          "description": "Une mesure par exécution (axes robustesse et performances).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunMeasure"
+          }
+        },
+        "reason": {
+          "$ref": "#/$defs/VerdictReason"
+        },
+        "risk": {
+          "description": "Risque des anomalies, ou risque laissé sans réponse par un contrôle non vérifié.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Risk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ControlStatus"
+        },
+        "tests": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tool"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "component",
+        "axis",
+        "status",
+        "reason",
+        "justification",
+        "anomalies",
+        "anomalies_total",
+        "evidence"
+      ]
+    },
+    "ControlStatus": {
+      "description": "Statut d'un contrôle (F09). Aucun statut « certifié » n'existe.",
+      "type": "string",
+      "enum": [
+        "conforme",
+        "non_conforme",
+        "non_verifie",
+        "non_applicable"
+      ]
+    },
+    "Coverage": {
+      "description": "Couverture de lignes, mesurée sur le composant : mesure informative, sans seuil (F05).",
+      "type": "object",
+      "properties": {
+        "covered_lines": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "statements": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "covered_lines",
+        "statements"
+      ]
+    },
+    "FailureKind": {
+      "oneOf": [
+        {
+          "description": "Assertion du test non satisfaite.",
+          "type": "string",
+          "const": "failure"
+        },
+        {
+          "description": "Erreur pendant le test ou sa préparation.",
+          "type": "string",
+          "const": "error"
+        }
+      ]
+    },
+    "Finding": {
+      "description": "Constat rapporté par un outil. Anomalie non confirmée tant que le moteur ne l'a pas qualifiée.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "failure": {
+              "$ref": "#/$defs/FailureKind"
+            },
+            "kind": {
+              "type": "string",
+              "const": "test_failure"
+            },
+            "message": {
+              "type": "string"
+            },
+            "test": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "test",
+            "failure",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "confidence": {
+              "$ref": "#/$defs/Level"
+            },
+            "kind": {
+              "type": "string",
+              "const": "code_issue"
+            },
+            "line": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "description": "Chemin relatif au composant.",
+              "type": "string"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Level"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rule",
+            "severity",
+            "confidence",
+            "path",
+            "line",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "aliases": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fix_versions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "vulnerability"
+            },
+            "package": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "package",
+            "version",
+            "id",
+            "aliases",
+            "fix_versions"
+          ]
+        }
+      ]
+    },
+    "GatewayErrorCode": {
+      "description": "Codes d'erreur stables de la passerelle. Les messages ne reprennent ni chemin hôte complet ni\nsortie brute de Git.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "invalid_request",
+            "path_not_allowed",
+            "repo_unavailable",
+            "ref_not_found",
+            "snapshot_too_large",
+            "timeout",
+            "unsupported",
+            "internal"
+          ]
+        },
+        {
+          "description": "Image absente de la liste autorisée de la passerelle.",
+          "type": "string",
+          "const": "image_not_allowed"
+        },
+        {
+          "description": "Image autorisée mais absente localement : `runner_pull` d'abord.",
+          "type": "string",
+          "const": "image_unavailable"
+        },
+        {
+          "description": "Étape absente du registre figé.",
+          "type": "string",
+          "const": "unknown_step"
+        },
+        {
+          "description": "Moteur Docker injoignable.",
+          "type": "string",
+          "const": "runner_unavailable"
+        },
+        {
+          "description": "Passerelle saturée : réessayer (les demandes d'arrêt restent servies).",
+          "type": "string",
+          "const": "busy"
+        }
+      ]
+    },
+    "Language": {
+      "description": "Langage ou écosystème reconnu par la détection. Le registre d'adaptateurs décide lesquels\nsont pris en charge en V1 (Python, JavaScript, TypeScript, Rust) ; les autres sont signalés\nnon vérifiés.",
+      "type": "string",
+      "enum": [
+        "python",
+        "javascript",
+        "typescript",
+        "rust",
+        "go",
+        "jvm",
+        "ruby",
+        "php",
+        "dotnet",
+        "c_cpp",
+        "swift",
+        "elixir",
+        "dart"
+      ]
+    },
+    "Level": {
+      "type": "string",
+      "enum": [
+        "undefined",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "Limit": {
+      "description": "Limite de la campagne, à publier avec le résultat.",
+      "oneOf": [
+        {
+          "description": "Le résultat ne vaut pas certification et ne se déduit pas de la seule réussite des tests.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "not_a_certification"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Axes exclus par le périmètre choisi.",
+          "type": "object",
+          "properties": {
+            "axes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Axis"
+              }
+            },
+            "code": {
+              "type": "string",
+              "const": "axes_not_selected"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "axes"
+          ]
+        },
+        {
+          "description": "Composants détectés mais exclus par le périmètre choisi.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "components_not_selected"
+            },
+            "components": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ComponentRoot"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "components"
+          ]
+        },
+        {
+          "description": "Seuls les tests existants du dépôt sont exécutés.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "existing_tests_only"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Aucune recherche de secrets dans le code.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_secret_scan"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Robustesse limitée à la répétition des tests existants.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "robustness_repeat_only"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Budget de temps épuisé : des étapes n'ont pas été exécutées.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "budget_exhausted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Dépendances sans verrou : versions non reproductibles.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "dependencies_not_locked"
+            },
+            "component": {
+              "$ref": "#/$defs/ComponentRoot"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "component"
+          ]
+        },
+        {
+          "description": "Technologie sans adaptateur ou sans manifeste.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "technology_not_verified"
+            },
+            "files": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "language": {
+              "$ref": "#/$defs/Language"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "language",
+            "files"
+          ]
+        },
+        {
+          "description": "Aucune exigence identifiée dans les documents reçus.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_requirement"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Exigences au-delà de la limite, non évaluées.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "requirements_truncated"
+            },
+            "ignored": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "ignored"
+          ]
+        },
+        {
+          "description": "Même identifiant défini plusieurs fois avec des textes différents : la première définition\nest retenue.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "duplicate_requirement"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "id"
+          ]
+        },
+        {
+          "description": "Les tests de cet outil ne sont pas nommés dans son rapport : aucun lien avec les exigences.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "tests_not_named"
+            },
+            "tool": {
+              "$ref": "#/$defs/Tool"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "tool"
+          ]
+        }
+      ]
+    },
+    "NotRunReason": {
+      "description": "Pourquoi un outil n'a pas produit de rapport exploitable.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "timed_out",
+            "out_of_memory",
+            "killed"
+          ]
+        },
+        {
+          "description": "Préparation absente ou échouée.",
+          "type": "string",
+          "const": "not_prepared"
+        },
+        {
+          "description": "Les dépendances du projet n'ont pas pu être installées : les échecs de test ne\ndistingueraient pas une anomalie d'un environnement incomplet.",
+          "type": "string",
+          "const": "dependencies_not_installed"
+        },
+        {
+          "description": "Aucun test collecté.",
+          "type": "string",
+          "const": "no_tests"
+        },
+        {
+          "description": "Le code ou ses tests ne compilent pas : aucun test n'a pu s'exécuter.",
+          "type": "string",
+          "const": "build_failed"
+        },
+        {
+          "description": "L'outil a échoué (code de sortie hors de ceux qui signalent des constats).",
+          "type": "string",
+          "const": "tool_error"
+        },
+        {
+          "description": "Sortie absente, tronquée ou non conforme au résumé attendu.",
+          "type": "string",
+          "const": "invalid_output"
+        }
+      ]
+    },
+    "Provenance": {
+      "description": "Provenance d'un document (F02).",
+      "oneOf": [
+        {
+          "description": "Document présent dans le dépôt.",
+          "type": "string",
+          "const": "documented"
+        },
+        {
+          "description": "Document reconstruit (par un skill ou une IA), non approuvé.",
+          "type": "string",
+          "const": "inferred"
+        },
+        {
+          "description": "Document approuvé par l'utilisateur dans Qualif-my-Project.",
+          "type": "string",
+          "const": "validated"
+        }
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "RequirementResult": {
+      "description": "Résultat d'une exigence lue dans les spécifications.",
+      "type": "object",
+      "properties": {
+        "document": {
+          "$ref": "#/$defs/RelativeDocPath"
+        },
+        "document_sha256": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "id": {
+          "type": "string"
+        },
+        "justification": {
+          "type": "string"
+        },
+        "line": {
+          "description": "Ligne de l'exigence dans le document (à partir de 1).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "reason": {
+          "$ref": "#/$defs/VerdictReason"
+        },
+        "risk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Risk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ControlStatus"
+        },
+        "text": {
+          "type": "string"
+        },
+        "traces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Trace"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "text",
+        "document",
+        "document_sha256",
+        "line",
+        "provenance",
+        "status",
+        "reason",
+        "justification",
+        "traces"
+      ]
+    },
+    "Risk": {
+      "description": "Priorité par risque, du plus faible au plus fort.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "RunMeasure": {
+      "description": "Mesures d'une exécution de l'outil de test.",
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "description": "Durée totale de l'étape conteneurisée, en millisecondes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "duration_ms"
+      ]
+    },
+    "StatusCounts": {
+      "description": "Nombre d'éléments par statut.",
+      "type": "object",
+      "properties": {
+        "conforme": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "non_applicable": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "non_conforme": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "non_verifie": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conforme",
+        "non_conforme",
+        "non_verifie",
+        "non_applicable"
+      ]
+    },
+    "TestCounts": {
+      "type": "object",
+      "properties": {
+        "errors": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "passed",
+        "failed",
+        "errors",
+        "skipped"
+      ]
+    },
+    "Tool": {
+      "description": "Outil du registre d'adaptateurs.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pytest",
+            "pip_audit",
+            "bandit",
+            "npm_audit",
+            "cargo_test",
+            "cargo_audit"
+          ]
+        },
+        {
+          "description": "Scripts de test existants du `package.json`.",
+          "type": "string",
+          "const": "npm_test"
+        }
+      ]
+    },
+    "Trace": {
+      "description": "Lien exigence / test / preuve.",
+      "type": "object",
+      "properties": {
+        "control": {
+          "description": "Contrôle qui a exécuté le test ([`ControlResult::id`]).",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/TracedOutcome"
+        },
+        "test": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "test",
+        "outcome"
+      ]
+    },
+    "TracedOutcome": {
+      "description": "Issue d'un test lié à une exigence.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "passed"
+          ]
+        },
+        {
+          "description": "Échec reproduit.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "Échec non reproduit, ou non rejoué.",
+          "type": "string",
+          "const": "unconfirmed"
+        }
+      ]
+    },
+    "UnverifiedReason": {
+      "description": "Raison pour laquelle une technologie est signalée non vérifiée.",
+      "oneOf": [
+        {
+          "description": "Aucun adaptateur V1 pour ce langage.",
+          "type": "string",
+          "const": "unsupported_language"
+        },
+        {
+          "description": "Sources d'un langage pris en charge, hors de tout composant (aucun manifeste).",
+          "type": "string",
+          "const": "no_manifest"
+        }
+      ]
+    },
+    "UnverifiedTechnology": {
+      "description": "Technologie signalée non vérifiée : aucun contrôle ne s'exécute pour elle.",
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "description": "Au plus [`MAX_EVIDENCE`] chemins, triés.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativeDocPath"
+          }
+        },
+        "file_count": {
+          "description": "Nombre total de fichiers concernés.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "reason": {
+          "$ref": "#/$defs/UnverifiedReason"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "reason",
+        "evidence",
+        "file_count"
+      ]
+    },
+    "Usage": {
+      "description": "Ressources du conteneur, lues dans son cgroup à la fin des tests : outillage (compilation,\ncouverture) et fichiers du tmpfs compris. Mesure informative, sans seuil (F06).",
+      "type": "object",
+      "properties": {
+        "cpu_ms": {
+          "description": "Temps processeur cumulé, en millisecondes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memory_peak_bytes": {
+          "description": "Pic de mémoire, en octets.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VerdictReason": {
+      "description": "Raison d'un statut, stable et exploitable par programme.",
+      "oneOf": [
+        {
+          "description": "Le contrôle s'est exécuté en entier sans anomalie.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_anomaly"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Anomalie reproduite par une seconde exécution.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "reproduced_anomaly"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Dépendance visée par un avis de sécurité publié.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "known_vulnerability"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Anomalies signalées mais non confirmées.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "unconfirmed_anomaly"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Deux exécutions identiques donnent des résultats différents.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "unstable_results"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "L'outil n'a pas tout analysé : l'absence d'anomalie ne prouve rien.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "partial_analysis"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Rien à contrôler (aucune dépendance).",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "nothing_to_check"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Résultats identiques sur deux exécutions ; entrées invalides, limites et récupération ne\nsont pas testées.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "repeatability_only"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Mesures fournies, sans seuil validé pour en juger.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_validated_threshold"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "L'outil n'a pas produit de rapport exploitable.",
+          "type": "object",
+          "properties": {
+            "cause": {
+              "$ref": "#/$defs/NotRunReason"
+            },
+            "code": {
+              "type": "string",
+              "const": "tool_not_run"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "cause"
+          ]
+        },
+        {
+          "description": "La passerelle a refusé l'étape.",
+          "type": "object",
+          "properties": {
+            "cause": {
+              "$ref": "#/$defs/GatewayErrorCode"
+            },
+            "code": {
+              "type": "string",
+              "const": "step_refused"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "cause"
+          ]
+        },
+        {
+          "description": "Budget de temps épuisé avant l'étape.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "budget_exhausted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Aucun outil enregistré pour cet axe.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_registered_tool"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Exigence : tous les tests liés ont réussi.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "linked_tests_passed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Exigence : un test lié échoue de façon reproductible.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "linked_test_failed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Exigence : aucun test exécuté ne porte son identifiant.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_linked_test"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Exigence inférée, non validée par l'utilisateur.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "requirement_not_validated"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        }
+      ]
+    }
+  }
+}

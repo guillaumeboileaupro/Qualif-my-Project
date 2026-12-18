@@ -1,10 +1,12 @@
-//! Campagnes : plan, approbation unique et reprise (F03, F04 ; T05).
+//! Campagnes : plan, approbation unique, reprise, annulation et résultats (F03-F07 ; T05, T10).
 //!
 //! - `POST /v1/campaigns` détecte les technologies de l'instantané et présente un plan explicite ;
 //!   la campagne attend l'approbation, rien ne s'exécute.
 //! - `POST /v1/campaigns/{id}/approve` approuve exactement le plan lu (empreinte `plan_sha256`).
 //! - `POST /v1/campaigns/{id}/plan` révise le plan ; `POST /v1/campaigns/{id}/resume` refuse un
 //!   plan qui élargit les permissions approuvées.
+//! - Approuvée ou reprise, la campagne s'exécute en arrière-plan ; `POST .../cancel` l'arrête et
+//!   `GET .../results` donne les verdicts, une fois la campagne terminée.
 
 use std::sync::Arc;
 
@@ -21,6 +23,7 @@ use qmp_contracts::{
         CreateCampaignRequest, ErrorCode, PlanView, ProjectId, RevisePlanRequest,
     },
     plan::{CampaignPlan, ResourceBudget},
+    result::CampaignResult,
 };
 use qmp_domain::{CampaignState, CommitSha};
 use qmp_engine::PlanError;
@@ -28,7 +31,7 @@ use qmp_storage::{CampaignRecord, StorageError};
 use uuid::Uuid;
 
 use crate::{
-    AppState, Failure,
+    AppState, Failure, execution,
     projects::{ensure_snapshot, internal, storage_failure},
     validation,
 };
@@ -221,12 +224,15 @@ pub async fn approve(
     let id = campaign_id(&id)?;
     let request: ApproveCampaignRequest =
         validation::parse("approve-campaign-request", &headers, body)?;
-    state
-        .storage
-        .approve_plan(id, &request.plan_sha256)
-        .await
-        .map_err(campaign_failure)?;
-    Ok(Json(current(&state, id).await?))
+    uninterrupted(async move {
+        state
+            .storage
+            .approve_plan(id, &request.plan_sha256)
+            .await
+            .map_err(campaign_failure)?;
+        launched(&state, id).await
+    })
+    .await
 }
 
 pub async fn resume(
@@ -234,10 +240,71 @@ pub async fn resume(
     Path(id): Path<String>,
 ) -> Result<Json<Campaign>, Failure> {
     let id = campaign_id(&id)?;
-    state
+    uninterrupted(async move {
+        state
+            .storage
+            .resume_campaign(id)
+            .await
+            .map_err(campaign_failure)?;
+        launched(&state, id).await
+    })
+    .await
+}
+
+/// Mène une opération à son terme même si le client se déconnecte : un changement d'état en base
+/// ne doit jamais rester sans l'exécution ou l'arrêt qui l'accompagne.
+async fn uninterrupted<T: Send + 'static>(
+    operation: impl Future<Output = Result<T, Failure>> + Send + 'static,
+) -> Result<T, Failure> {
+    tokio::spawn(operation).await.map_err(|_| internal())?
+}
+
+/// Lance la campagne si elle est en cours, et renvoie son état au lancement. Approuvée pendant
+/// une pause, elle attend une reprise explicite.
+async fn launched(state: &Arc<AppState>, id: CampaignId) -> Result<Json<Campaign>, Failure> {
+    let record = state.storage.campaign(id).await.map_err(campaign_failure)?;
+    let running = record.state == CampaignState::Running;
+    let campaign = view(state, record).await;
+    if running {
+        // Même si la réponse échoue : sinon la campagne resterait `running` sans exécution.
+        execution::launch(state, id);
+    }
+    campaign.map(Json)
+}
+
+pub async fn cancel(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Campaign>, Failure> {
+    let id = campaign_id(&id)?;
+    uninterrupted(async move {
+        state
+            .storage
+            .transition_campaign(id, CampaignState::Cancelled)
+            .await
+            .map_err(campaign_failure)?;
+        execution::stop(&state, id);
+        Ok(Json(current(&state, id).await?))
+    })
+    .await
+}
+
+pub async fn results(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<CampaignResult>, Failure> {
+    let id = campaign_id(&id)?;
+    state.storage.campaign(id).await.map_err(campaign_failure)?;
+    let result = state
         .storage
-        .resume_campaign(id)
+        .campaign_result(id)
         .await
         .map_err(campaign_failure)?;
-    Ok(Json(current(&state, id).await?))
+    result.map(Json).ok_or_else(|| {
+        Failure::new(
+            StatusCode::CONFLICT,
+            ErrorCode::InvalidState,
+            "aucun resultat : campagne non terminee ou purgee",
+        )
+    })
 }

@@ -1,8 +1,13 @@
-//! Moteur de qualification : planification (T05), puis checkpoints et verdicts (T10).
+//! Moteur de qualification : planification (T05), exécution reprise aux checkpoints
+//! ([`execution`]), exigences ([`requirements`]) et verdicts ([`verdict`]) (T10).
 //!
 //! [`build_plan`] transforme la détection d'un instantané et le périmètre demandé en un plan
 //! explicite et déterministe : même instantané, même demande, même plan octet pour octet, donc
 //! même empreinte. [`approval`] compare le plan courant au dernier plan approuvé.
+
+pub mod execution;
+pub mod requirements;
+pub mod verdict;
 
 use std::collections::BTreeSet;
 

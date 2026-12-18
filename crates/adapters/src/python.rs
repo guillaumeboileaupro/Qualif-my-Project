@@ -34,8 +34,8 @@ use serde::Deserialize;
 use crate::{
     EXCLUDED_DIRS,
     observation::{
-        Coverage, FailureKind, Finding, Level, MAX_FINDINGS, NotRunReason, Observation, TestCounts,
-        ToolOutcome, clean,
+        Coverage, FailureKind, Finding, Level, MAX_FINDINGS, MAX_PASSED_TESTS, NotRunReason,
+        Observation, TestCounts, ToolOutcome, Usage, clean,
     },
     summary::{step, summary_line},
 };
@@ -207,6 +207,10 @@ struct PytestSummary {
     project_deps: String,
     tests: Option<RawCounts>,
     failures: Vec<RawFailure>,
+    #[serde(default)]
+    passed: Vec<String>,
+    #[serde(default)]
+    usage: Option<Usage>,
     coverage: Option<Coverage>,
     tool: String,
 }
@@ -343,6 +347,13 @@ fn pytest(line: &str) -> Result<Observation, NotRunReason> {
             skipped: raw.skipped,
         }),
         coverage: s.coverage.filter(|c| c.covered_lines <= c.statements),
+        passed_tests: s
+            .passed
+            .iter()
+            .take(MAX_PASSED_TESTS)
+            .map(|n| clean(n))
+            .collect(),
+        usage: s.usage,
         dependencies: None,
         findings_total: raw.failed.saturating_add(raw.errors),
         findings,
@@ -374,6 +385,8 @@ fn bandit(line: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests: None,
         coverage: None,
+        passed_tests: Vec::new(),
+        usage: None,
         dependencies: None,
         findings_total: s.issues_total.max(count(findings.len())),
         findings,
@@ -408,6 +421,8 @@ fn audit(line: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests: None,
         coverage: None,
+        passed_tests: Vec::new(),
+        usage: None,
         dependencies: Some(s.dependencies),
         findings_total: s.vulnerabilities_total.max(count(findings.len())),
         findings,

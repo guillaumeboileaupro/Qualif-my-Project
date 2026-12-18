@@ -298,3 +298,29 @@ fn preparation_succeeds_only_with_an_archive() {
     r.exit_code = Some(23);
     assert!(!prepared(&r));
 }
+
+#[test]
+fn passed_names_and_resource_usage_are_optional_and_bounded() {
+    let old = normalize(Tool::Pytest, &report(PYTEST_FAILED));
+    assert!(old.passed_tests.is_empty() && old.usage.is_none());
+    let names: Vec<String> = (0..MAX_PASSED_TESTS + 5)
+        .map(|i| format!("t::test_f{i}"))
+        .collect();
+    let line = PYTEST_FAILED.trim_end().replacen(
+        '{',
+        &format!(
+            r#"{{"passed": {}, "usage": {{"cpu_ms": 12, "memory_peak_bytes": null}}, "#,
+            serde_json::to_string(&names).unwrap_or_else(|e| panic!("{e}"))
+        ),
+        1,
+    );
+    let new = normalize(Tool::Pytest, &report(&format!("{line}\n")));
+    assert_eq!(new.passed_tests, names[..MAX_PASSED_TESTS]);
+    assert_eq!(
+        new.usage,
+        Some(Usage {
+            cpu_ms: Some(12),
+            memory_peak_bytes: None
+        })
+    );
+}

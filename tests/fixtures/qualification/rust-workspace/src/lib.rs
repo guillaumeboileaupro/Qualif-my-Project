@@ -3,5 +3,5 @@
 #[cfg(test)]
 mod tests {
     #[test]
-    fn root_passes() {}
+    fn root_f01_passes() {}
 }

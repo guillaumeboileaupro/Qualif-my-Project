@@ -31,6 +31,8 @@ use uuid::Uuid;
 
 const IMAGE: &str =
     "busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8";
+/// Seconde image, pour un autre écosystème du même dossier.
+const OTHER_IMAGE: &str = qmp_adapters::python::IMAGE;
 
 fn docker_ready() -> bool {
     let required = std::env::var_os("QMP_REQUIRE_DOCKER").is_some_and(|v| v == "1");
@@ -71,6 +73,24 @@ fn image() -> ImageDigest {
     ImageDigest::try_from(IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"))
 }
 
+fn other_image() -> ImageDigest {
+    ImageDigest::try_from(OTHER_IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Seconde image présente ; son absence n'est un échec qu'avec `QMP_REQUIRE_DOCKER=1`.
+fn other_image_ready() -> bool {
+    let required = std::env::var_os("QMP_REQUIRE_DOCKER").is_some_and(|v| v == "1");
+    let ok = Command::new("docker")
+        .args(["image", "inspect", OTHER_IMAGE])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    assert!(ok || !required, "image {OTHER_IMAGE} indisponible");
+    if !ok {
+        eprintln!("IGNORE : image {OTHER_IMAGE} indisponible");
+    }
+    ok
+}
+
 struct Env {
     _tmp: TempDir,
     socket: PathBuf,
@@ -102,7 +122,7 @@ fn env_limited(with_runner: bool, limit: usize) -> Env {
         .unwrap_or_else(|e| panic!("{e}"));
     let mut gateway = Gateway::new(ops);
     if with_runner {
-        let runner = Runner::new(RunnerConfig::new(BTreeSet::from([image()])))
+        let runner = Runner::new(RunnerConfig::new(BTreeSet::from([image(), other_image()])))
             .unwrap_or_else(|e| panic!("{e}"));
         let shell = |script: &str, deps: Deps| Step {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
@@ -441,6 +461,16 @@ fn prepared_dependencies_follow_the_component_and_are_released() {
     for (c, root) in [(campaign, "."), (CampaignId(Uuid::new_v4()), "src")] {
         let r = finished(run_in(&env, c, "use", image(), root));
         assert!(r.stdout.contains("No such file"), "{root}: {r:?}");
+    }
+    // Même dossier, autre image (autre écosystème) : archive distincte, qui n'écrase pas la
+    // première.
+    if other_image_ready() {
+        let r = finished(run_in(&env, campaign, "use", other_image(), "src"));
+        assert!(r.stdout.contains("No such file"), "{r:?}");
+        let r = finished(run_in(&env, campaign, "prepare", other_image(), "src"));
+        assert!(r.prepared_bytes.is_some_and(|b| b > 0), "{r:?}");
+        let r = finished(run_in(&env, campaign, "use", image(), "src"));
+        assert_eq!(r.stdout, "/work/repo/src\n/work/repo/src\n");
     }
     // Composant absent ou fichier : refusé avant tout conteneur.
     for root in ["absent", "README.md"] {

@@ -35,8 +35,8 @@ use serde::Deserialize;
 
 use crate::{
     observation::{
-        FailureKind, Finding, MAX_FINDINGS, NotRunReason, Observation, TestCounts, ToolOutcome,
-        clean,
+        FailureKind, Finding, MAX_FINDINGS, MAX_PASSED_TESTS, NotRunReason, Observation,
+        TestCounts, ToolOutcome, Usage, clean,
     },
     summary::{step, summary_with_body},
 };
@@ -59,7 +59,7 @@ pub const TEST: &str = "rust-test";
 pub const AUDIT: &str = "rust-audit";
 
 /// Lignes de libtest conservées par le résumé.
-const MAX_TEST_LINES: usize = 1000;
+const MAX_TEST_LINES: usize = 1000 + MAX_PASSED_TESTS;
 
 /// Préparation. `$1` : chaîne d'outils, `$2` : adresse de cargo-audit, `$3` : son empreinte,
 /// `$4` : le binaire dans l'archive. La sortie standard (descripteur 3) ne reçoit que l'archive
@@ -124,8 +124,12 @@ if [ "$st" = ok ] || [ "$st" = unlocked ]; then
   fi
 fi
 kill -9 -1 2>/dev/null
-printf '{"tool":"cargo_test","project_deps":"%s","build_exit_code":%d,"exit_code":%d}\n' "$st" "$brc" "$rc" >&3
+cpu=$(awk '/^usage_usec [0-9]+$/ { printf "%d", $2 / 1000 }' /sys/fs/cgroup/cpu.stat 2>/dev/null)
+peak=$(grep -xE '[0-9]{1,18}' /sys/fs/cgroup/memory.peak 2>/dev/null)
+printf '{"tool":"cargo_test","project_deps":"%s","build_exit_code":%d,"exit_code":%d,"usage":{"cpu_ms":%s,"memory_peak_bytes":%s}}\n' "$st" "$brc" "$rc" "${cpu:-null}" "${peak:-null}" >&3
 grep -aE '^test result: |^test .+ \.\.\. FAILED$' /work/qmp-test.out | head -n 1000 | cut -c 1-600 >&3
+# Tests réussis dont le nom porte un identifiant (traçabilité), bornés.
+grep -aE '^test .{1,250} \.\.\. ok$' /work/qmp-test.out | grep -aE '^test .*[A-Za-z][-_]?[0-9].* \.\.\. ok$' | head -n 400 >&3
 exit 0
 "#;
 
@@ -212,6 +216,8 @@ struct TestHeader {
     project_deps: String,
     build_exit_code: i32,
     exit_code: i32,
+    #[serde(default)]
+    usage: Option<Usage>,
 }
 
 #[derive(Deserialize)]
@@ -314,6 +320,7 @@ fn cargo_test(header: &str, body: &str) -> Result<Observation, NotRunReason> {
     let (mut passed, mut failed, mut ignored) = (0u32, 0u32, 0u32);
     let mut results = 0usize;
     let mut names = Vec::new();
+    let mut passed_tests = Vec::new();
     for (i, line) in body.lines().enumerate() {
         if i >= MAX_TEST_LINES {
             return Err(NotRunReason::InvalidOutput);
@@ -329,6 +336,11 @@ fn cargo_test(header: &str, body: &str) -> Result<Observation, NotRunReason> {
             .and_then(|l| l.strip_suffix(" ... FAILED"))
         {
             names.push(name);
+        } else if let Some(name) = line
+            .strip_prefix("test ")
+            .and_then(|l| l.strip_suffix(" ... ok"))
+        {
+            passed_tests.push(clean(name));
         } else {
             return Err(NotRunReason::InvalidOutput);
         }
@@ -377,6 +389,8 @@ fn cargo_test(header: &str, body: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests,
         coverage: None,
+        passed_tests,
+        usage: h.usage,
         dependencies: None,
         findings_total: if findings.is_empty() {
             0
@@ -447,6 +461,8 @@ fn audit(header: &str, body: &str) -> Result<Observation, NotRunReason> {
         outcome: ToolOutcome::Completed,
         tests: None,
         coverage: None,
+        passed_tests: Vec::new(),
+        usage: None,
         dependencies: Some(r.lockfile.dependency_count),
         findings_total: v.count,
         findings,

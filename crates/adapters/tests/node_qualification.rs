@@ -77,6 +77,10 @@ fn the_clean_typescript_fixture_reports_no_finding() {
     let (tests, audit) = qualify(&session(&runner, "node-clean-ts"));
     assert!(tests.findings.is_empty(), "{tests:?}");
     assert!(tests.coverage.is_some(), "{tests:?}");
+    // Ressources réelles du conteneur.
+    let usage = tests.usage.unwrap_or_else(|| panic!("{tests:?}"));
+    assert!(usage.cpu_ms.is_some_and(|v| v > 0), "{usage:?}");
+    assert!(usage.memory_peak_bytes.is_some_and(|v| v > 0), "{usage:?}");
     assert!(audit.findings.is_empty(), "{audit:?}");
     assert_eq!(audit.dependencies, Some(0), "{audit:?}");
 }

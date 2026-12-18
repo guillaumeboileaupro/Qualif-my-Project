@@ -4,12 +4,18 @@
 # Les fichiers lus viennent d'outils qui ont pu exécuter le code du dépôt : données non fiables.
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 
 MAX_ITEMS = 200
 MAX_TEXT = 500
 MAX_FILE = 32 << 20
+MAX_PASSED = 400
+MAX_PASSED_NAME = 250
+MAX_PASSED_BYTES = 40000
+IDENTIFIED = re.compile(r"[A-Za-z][-_]?[0-9]")
+CGROUP = "/sys/fs/cgroup"
 
 
 def text(value):
@@ -28,6 +34,23 @@ def load_json(path):
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+
+
+def usage():
+    cpu = peak = None
+    try:
+        with open(CGROUP + "/cpu.stat", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("usage_usec "):
+                    cpu = int(line.split()[1]) // 1000
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(CGROUP + "/memory.peak", encoding="ascii") as f:
+            peak = int(f.read())
+    except (OSError, ValueError):
+        pass
+    return {"cpu_ms": cpu, "memory_peak_bytes": peak}
 
 
 def freeze(site):
@@ -56,6 +79,9 @@ def project_status(status_file):
 
 def test(rc, junit, cov, status_file):
     out = {"tool": "pytest", "exit_code": rc, "tests": None, "failures": [], "coverage": None}
+    out["passed"] = []
+    out["usage"] = usage()
+    room = MAX_PASSED_BYTES
     out["project_deps"] = project_status(status_file)
     try:
         if os.path.getsize(junit) <= MAX_FILE:
@@ -69,10 +95,21 @@ def test(rc, junit, cov, status_file):
                 counts["skipped"] += int(s.get("skipped", 0))
             out["tests"] = counts
             for case in root.iter("testcase"):
+                name = "%s::%s" % (case.get("classname", ""), case.get("name", ""))
+                if all(case.find(k) is None for k in ("failure", "error", "skipped")):
+                    # Test réussi : seulement les noms qui portent un identifiant, bornés.
+                    room -= len(json.dumps(name)) if IDENTIFIED.search(name) else 0
+                    if (
+                        IDENTIFIED.search(name)
+                        and room > 0
+                        and len(name) <= MAX_PASSED_NAME
+                        and len(out["passed"]) < MAX_PASSED
+                    ):
+                        out["passed"].append(name)
+                    continue
                 for kind in ("failure", "error"):
                     node = case.find(kind)
                     if node is not None and len(out["failures"]) < MAX_ITEMS:
-                        name = "%s::%s" % (case.get("classname", ""), case.get("name", ""))
                         out["failures"].append(
                             {"test": text(name), "kind": kind, "message": text(node.get("message"))}
                         )

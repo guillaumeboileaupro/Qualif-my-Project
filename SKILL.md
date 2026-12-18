@@ -34,7 +34,7 @@ Toutes les requêtes portent `Authorization: Bearer <jeton>` et `Content-Type: a
    - **Présenter ce plan à l'utilisateur tel quel.** Les technologies `unverified` et les contrôles `not_verified` ne seront pas vérifiés : le dire.
    - **Ne jamais approuver à la place de l'utilisateur.** L'approbation (`POST /v1/campaigns/{id}/approve` avec `{"plan_sha256":"<planning.sha256>"}`) appartient à l'utilisateur. Elle ne vaut que pour l'empreinte exacte du plan lu (`plan_mismatch` sinon).
    - Une révision (`POST /v1/campaigns/{id}/plan`) qui élargit les permissions (`planning.approval.widened`) exige une nouvelle approbation avant toute reprise (`approval_required`).
-6. **Suivre l'état** : signaler les quotas et les erreurs, et ne reprendre qu'une campagne existante. Ne déclencher ni correction ni publication sans accord.
-7. **Restituer** les résultats avec leurs preuves et leurs limites. Proposer l'intégration des tests dans une PR séparée si l'utilisateur le demande.
+6. **Suivre l'état** (`GET /v1/campaigns/{id}`) : l'approbation lance la campagne. Signaler les quotas et les erreurs, et ne reprendre qu'une campagne existante. Ne déclencher ni correction ni publication sans accord.
+7. **Restituer** les résultats (`GET /v1/campaigns/{id}/results`, une fois la campagne `completed`) avec leurs preuves et leurs limites. Ne jamais présenter `non_verifie` comme un succès, ni un résultat comme une certification. Un test n'est relié à une exigence que si son nom porte l'identifiant de celle-ci (`test_f01_...`). Proposer l'intégration des tests dans une PR séparée si l'utilisateur le demande.
 
 Le skill n'est pas le moteur de qualification. Il ne valide pas ses propres documents, ne décide pas des verdicts et ne transmet pas de code à un fournisseur payant.

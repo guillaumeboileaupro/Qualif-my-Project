@@ -1,0 +1,268 @@
+//! Résultat d'une campagne (F05, F06, F09 ; T10) : statut de chaque contrôle et de chaque exigence,
+//! avec sa justification et ses preuves.
+//!
+//! Un statut « conforme » ne vaut que pour le contrôle ou l'exigence qui le porte, dans les
+//! limites listées. Il ne vaut jamais certification (F09).
+
+use qmp_domain::{Axis, CommitSha, ControlStatus, Provenance, RelativeDocPath};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    api::CampaignId,
+    gateway::{ArtifactRef, GatewayErrorCode},
+    observation::{Coverage, Finding, NotRunReason, TestCounts, Usage},
+    plan::{ComponentRoot, Language, Tool, UnverifiedTechnology},
+};
+
+/// Priorité par risque, du plus faible au plus fort.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+/// Solidité d'une anomalie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirmation {
+    /// Reproduite à l'identique par deux exécutions indépendantes.
+    Reproduced,
+    /// Avis publié pour la version exacte de la dépendance. L'exploitabilité dans le projet n'est
+    /// pas évaluée.
+    PublishedAdvisory,
+    /// Non confirmée : signalée une seule fois, ou par analyse statique seulement.
+    Unconfirmed,
+}
+
+/// Anomalie rapportée par un outil.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Anomaly {
+    pub finding: Finding,
+    pub risk: Risk,
+    pub confirmation: Confirmation,
+}
+
+/// Raison d'un statut, stable et exploitable par programme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VerdictReason {
+    /// Le contrôle s'est exécuté en entier sans anomalie.
+    NoAnomaly,
+    /// Anomalie reproduite par une seconde exécution.
+    ReproducedAnomaly,
+    /// Dépendance visée par un avis de sécurité publié.
+    KnownVulnerability,
+    /// Anomalies signalées mais non confirmées.
+    UnconfirmedAnomaly,
+    /// Deux exécutions identiques donnent des résultats différents.
+    UnstableResults,
+    /// L'outil n'a pas tout analysé : l'absence d'anomalie ne prouve rien.
+    PartialAnalysis,
+    /// Rien à contrôler (aucune dépendance).
+    NothingToCheck,
+    /// Résultats identiques sur deux exécutions ; entrées invalides, limites et récupération ne
+    /// sont pas testées.
+    RepeatabilityOnly,
+    /// Mesures fournies, sans seuil validé pour en juger.
+    NoValidatedThreshold,
+    /// L'outil n'a pas produit de rapport exploitable.
+    ToolNotRun { cause: NotRunReason },
+    /// La passerelle a refusé l'étape.
+    StepRefused { cause: GatewayErrorCode },
+    /// Budget de temps épuisé avant l'étape.
+    BudgetExhausted,
+    /// Aucun outil enregistré pour cet axe.
+    NoRegisteredTool,
+    /// Exigence : tous les tests liés ont réussi.
+    LinkedTestsPassed,
+    /// Exigence : un test lié échoue de façon reproductible.
+    LinkedTestFailed,
+    /// Exigence : aucun test exécuté ne porte son identifiant.
+    NoLinkedTest,
+    /// Exigence inférée, non validée par l'utilisateur.
+    RequirementNotValidated,
+}
+
+/// Mesures d'une exécution de l'outil de test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunMeasure {
+    /// Durée totale de l'étape conteneurisée, en millisecondes.
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+}
+
+/// Résultat d'un contrôle du plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ControlResult {
+    /// Identifiant dans cette campagne : rang du contrôle dans le plan (`C1`, `C2`...).
+    pub id: String,
+    pub component: ComponentRoot,
+    pub axis: Axis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<Tool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_version: Option<String>,
+    pub status: ControlStatus,
+    pub reason: VerdictReason,
+    /// Explication lisible du statut.
+    pub justification: String,
+    /// Risque des anomalies, ou risque laissé sans réponse par un contrôle non vérifié.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<Risk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<u32>,
+    /// Une mesure par exécution (axes robustesse et performances).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measures: Vec<RunMeasure>,
+    /// Triées par risque décroissant.
+    pub anomalies: Vec<Anomaly>,
+    /// Anomalies rapportées par l'outil, y compris celles au-delà de la liste.
+    pub anomalies_total: u32,
+    /// Enregistrements d'étapes (artefacts) sur lesquels repose le statut.
+    pub evidence: Vec<ArtifactRef>,
+}
+
+/// Issue d'un test lié à une exigence.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TracedOutcome {
+    Passed,
+    /// Échec reproduit.
+    Failed,
+    /// Échec non reproduit, ou non rejoué.
+    Unconfirmed,
+}
+
+/// Lien exigence / test / preuve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Trace {
+    /// Contrôle qui a exécuté le test ([`ControlResult::id`]).
+    pub control: String,
+    pub test: String,
+    pub outcome: TracedOutcome,
+}
+
+/// Résultat d'une exigence lue dans les spécifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequirementResult {
+    pub id: String,
+    pub text: String,
+    pub document: RelativeDocPath,
+    pub document_sha256: ArtifactRef,
+    /// Ligne de l'exigence dans le document (à partir de 1).
+    pub line: u32,
+    pub provenance: Provenance,
+    pub status: ControlStatus,
+    pub reason: VerdictReason,
+    pub justification: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<Risk>,
+    pub traces: Vec<Trace>,
+}
+
+/// Limite de la campagne, à publier avec le résultat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "code", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Limit {
+    /// Le résultat ne vaut pas certification et ne se déduit pas de la seule réussite des tests.
+    NotACertification,
+    /// Axes exclus par le périmètre choisi.
+    AxesNotSelected { axes: Vec<Axis> },
+    /// Composants détectés mais exclus par le périmètre choisi.
+    ComponentsNotSelected { components: Vec<ComponentRoot> },
+    /// Seuls les tests existants du dépôt sont exécutés.
+    ExistingTestsOnly,
+    /// Aucune recherche de secrets dans le code.
+    NoSecretScan,
+    /// Robustesse limitée à la répétition des tests existants.
+    RobustnessRepeatOnly,
+    /// Budget de temps épuisé : des étapes n'ont pas été exécutées.
+    BudgetExhausted,
+    /// Dépendances sans verrou : versions non reproductibles.
+    DependenciesNotLocked { component: ComponentRoot },
+    /// Technologie sans adaptateur ou sans manifeste.
+    TechnologyNotVerified { language: Language, files: u64 },
+    /// Aucune exigence identifiée dans les documents reçus.
+    NoRequirement,
+    /// Exigences au-delà de la limite, non évaluées.
+    RequirementsTruncated { ignored: u32 },
+    /// Même identifiant défini plusieurs fois avec des textes différents : la première définition
+    /// est retenue.
+    DuplicateRequirement { id: String },
+    /// Les tests de cet outil ne sont pas nommés dans son rapport : aucun lien avec les exigences.
+    TestsNotNamed { tool: Tool },
+}
+
+/// Nombre d'éléments par statut.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusCounts {
+    pub conforme: u32,
+    pub non_conforme: u32,
+    pub non_verifie: u32,
+    pub non_applicable: u32,
+}
+
+impl StatusCounts {
+    /// Compte les statuts d'une liste.
+    #[must_use]
+    pub fn of(statuses: impl IntoIterator<Item = ControlStatus>) -> Self {
+        let mut out = Self::default();
+        for status in statuses {
+            let slot = match status {
+                ControlStatus::Conforme => &mut out.conforme,
+                ControlStatus::NonConforme => &mut out.non_conforme,
+                ControlStatus::NonVerifie => &mut out.non_verifie,
+                ControlStatus::NonApplicable => &mut out.non_applicable,
+            };
+            *slot = slot.saturating_add(1);
+        }
+        out
+    }
+}
+
+/// Budget de temps : accordé par le plan, consommé par les étapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetUse {
+    pub allowed_seconds: u64,
+    /// Durée cumulée des étapes enregistrées.
+    pub used_seconds: u64,
+    pub exhausted: bool,
+}
+
+/// Résultat complet d'une campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignResult {
+    pub campaign_id: CampaignId,
+    pub commit_sha: CommitSha,
+    /// Empreinte du plan exécuté.
+    pub plan_sha256: ArtifactRef,
+    pub controls_summary: StatusCounts,
+    pub requirements_summary: StatusCounts,
+    /// Triés par risque décroissant, puis dans l'ordre du plan.
+    pub controls: Vec<ControlResult>,
+    /// Triées par risque décroissant, puis dans l'ordre des documents.
+    pub requirements: Vec<RequirementResult>,
+    pub unverified: Vec<UnverifiedTechnology>,
+    pub limits: Vec<Limit>,
+    pub budget: BudgetUse,
+}
