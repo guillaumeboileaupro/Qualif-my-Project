@@ -28,14 +28,18 @@ pub const REPO_DIR: &str = "/work/repo";
 pub const DEPS_DIR: &str = "/work/deps";
 /// Archive des dépendances préparées, montée en lecture seule.
 pub const DEPS_ARCHIVE_MOUNT: &str = "/deps.tar";
+/// Fichiers complémentaires (tests ajoutés), montés en lecture seule et copiés sur la copie de
+/// travail, après la source.
+pub const OVERLAY_MOUNT: &str = "/overlay";
 /// Variable portant le dossier du composant, relatif à la racine du dépôt (validé en amont).
 pub const COMPONENT_ENV: &str = "QMP_COMPONENT";
 
-/// Script d'amorce, constant : copie la source dans l'espace jetable, restaure les dépendances
+/// Script d'amorce, constant : copie la source dans l'espace jetable, puis les fichiers
+/// complémentaires s'il y en a, restaure les dépendances
 /// préparées dans ce même espace borné (jamais sur l'hôte), se place dans le composant puis
 /// exécute l'étape. La commande de l'étape est passée en paramètres positionnels (`"$@"`) et le
 /// composant par variable : rien n'est interpolé.
-pub const BOOTSTRAP: &str = "mkdir /work/repo /work/deps && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && { [ ! -f /deps.tar ] || tar -xf /deps.tar -C /work/deps; } && cd \"/work/repo/$QMP_COMPONENT\" && exec \"$@\"";
+pub const BOOTSTRAP: &str = "mkdir /work/repo /work/deps && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && { [ ! -d /overlay ] || cp -R /overlay/. /work/repo/; } && { [ ! -f /deps.tar ] || tar -xf /deps.tar -C /work/deps; } && cd \"/work/repo/$QMP_COMPONENT\" && exec \"$@\"";
 
 /// Conteneur à lancer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,8 @@ pub struct ContainerSpec<'a> {
     pub component: &'a str,
     /// Archive des dépendances préparées à restaurer, montée en lecture seule.
     pub deps_archive: Option<&'a Path>,
+    /// Dossier des fichiers complémentaires, monté en lecture seule.
+    pub overlay: Option<&'a Path>,
     /// Commande de l'étape (registre figé).
     pub argv: &'a [String],
     /// Réseau ouvert : étape de préparation uniquement.
@@ -137,6 +143,13 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> Vec<OsString> {
         args.push("--mount".into());
         args.push(mount);
     }
+    if let Some(overlay) = spec.overlay {
+        let mut mount = OsString::from("type=bind,source=");
+        mount.push(overlay.as_os_str());
+        mount.push(format!(",target={OVERLAY_MOUNT},readonly"));
+        args.push("--mount".into());
+        args.push(mount);
+    }
     push(&mut args, &["--entrypoint", "/bin/sh"]);
     args.push(spec.image.as_str().into());
     push(&mut args, &["-c", BOOTSTRAP, "qmp"]);
@@ -156,10 +169,14 @@ mod tests {
         "busybox@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8";
 
     fn args(network: bool) -> Vec<String> {
-        args_with(network, None)
+        args_with(network, None, None)
     }
 
-    fn args_with(network: bool, deps_archive: Option<&Path>) -> Vec<String> {
+    fn args_with(
+        network: bool,
+        deps_archive: Option<&Path>,
+        overlay: Option<&Path>,
+    ) -> Vec<String> {
         let image = ImageDigest::try_from(IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"));
         let source = PathBuf::from("/data/snapshots/abc/tree");
         let argv = vec![
@@ -174,6 +191,7 @@ mod tests {
             source: &source,
             component: "services/api",
             deps_archive,
+            overlay,
             argv: &argv,
             network,
             limits: ResourceLimits {
@@ -192,6 +210,23 @@ mod tests {
 
     fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
         args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn supplementary_files_are_mounted_read_only_and_copied_after_the_source() {
+        let overlay = PathBuf::from("/data/overlays/x");
+        let a = args_with(false, None, Some(&overlay));
+        assert!(has_pair(
+            &a,
+            "--mount",
+            "type=bind,source=/data/overlays/x,target=/overlay,readonly"
+        ));
+        let (src, over) = (
+            BOOTSTRAP.find("cp -R /src/.").unwrap_or(usize::MAX),
+            BOOTSTRAP.find("cp -R /overlay/.").unwrap_or(0),
+        );
+        assert!(src < over, "le complement est copie apres la source");
+        assert!(!args(false).iter().any(|x| x.contains("/overlay,")));
     }
 
     #[test]
@@ -251,7 +286,7 @@ mod tests {
         let a = args(false);
         assert!(has_pair(&a, "--env", "QMP_COMPONENT=services/api"));
         assert_eq!(a.iter().filter(|x| *x == "--mount").count(), 1);
-        let a = args_with(false, Some(Path::new("/data/deps/c/x.tar")));
+        let a = args_with(false, Some(Path::new("/data/deps/c/x.tar")), None);
         assert!(has_pair(
             &a,
             "--mount",

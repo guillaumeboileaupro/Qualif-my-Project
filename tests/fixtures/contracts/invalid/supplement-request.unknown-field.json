@@ -1,0 +1,6 @@
+{
+  "component": ".",
+  "tool": "pytest",
+  "files": [],
+  "overwrite": true
+}

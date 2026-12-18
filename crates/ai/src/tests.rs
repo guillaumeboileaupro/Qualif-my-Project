@@ -42,6 +42,7 @@ fn control(message: &str) -> ControlResult {
         }],
         anomalies_total: 1,
         evidence: vec![ArtifactRef::try_from("a".repeat(64)).unwrap_or_else(|e| panic!("{e}"))],
+        supplement: None,
     }
 }
 

@@ -164,6 +164,12 @@ pub enum GatewayOperation {
         image: ImageDigest,
         step: StepId,
         limits: ResourceLimits,
+        /// Fichiers nouveaux posés sur la copie jetable avant l'étape (tests complémentaires) ;
+        /// jamais un fichier de l'instantané. Au plus [`MAX_SUPPLEMENT_FILES`](crate::plan::MAX_SUPPLEMENT_FILES),
+        /// [`MAX_OVERLAY_BYTES`](crate::plan::MAX_OVERLAY_BYTES) en JSON.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 20))]
+        overlay: Vec<OverlayFile>,
     },
     /// Arrête et supprime les conteneurs étiquetés pour la campagne.
     RunnerKill { campaign_id: CampaignId },
@@ -178,6 +184,16 @@ pub enum GatewayOperation {
         prompt: ArtifactRef,
         output_schema: ArtifactRef,
     },
+}
+
+/// Fichier texte posé sur la copie jetable du dépôt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayFile {
+    /// Relatif à la racine du dépôt.
+    pub path: RelativeDocPath,
+    #[schemars(length(max = 40960))]
+    pub content: String,
 }
 
 /// Fichier d'un instantané.

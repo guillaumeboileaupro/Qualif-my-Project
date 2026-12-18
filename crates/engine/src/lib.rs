@@ -8,6 +8,7 @@
 pub mod advice;
 pub mod execution;
 pub mod requirements;
+pub mod supplements;
 pub mod verdict;
 
 use std::collections::BTreeSet;
@@ -147,6 +148,7 @@ pub fn build_plan(
             cloud_data: cloud,
             providers: ai.providers.clone(),
         },
+        supplements: Vec::new(),
     })
 }
 

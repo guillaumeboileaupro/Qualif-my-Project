@@ -462,6 +462,17 @@
         "status": {
           "$ref": "#/$defs/ControlStatus"
         },
+        "supplement": {
+          "description": "Contrôle de tests complémentaires (`S1`, `S2`...) : empreinte du lot exécuté. Seuls les\ntests ajoutés par le lot sont jugés, par différence avec la suite existante.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tests": {
           "anyOf": [
             {
@@ -986,6 +997,20 @@
           "required": [
             "code",
             "unreviewed"
+          ]
+        },
+        {
+          "description": "Tests complémentaires soumis par l'API : exécutés sur une copie jetable, jamais intégrés\nau dépôt ; leur pertinence n'est pas validée par l'outil.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "supplementary_tests_not_integrated"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
           ]
         }
       ]
@@ -1608,6 +1633,20 @@
             "code": {
               "type": "string",
               "const": "requirement_not_validated"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Aucun test complémentaire n'a été collecté par l'outil (nom ou emplacement non reconnu).",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "no_supplementary_test"
             }
           },
           "additionalProperties": false,

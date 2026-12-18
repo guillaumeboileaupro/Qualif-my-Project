@@ -1,0 +1,82 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/supplement-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SupplementRequest",
+  "description": "`POST /v1/campaigns/{id}/supplements` : dépose, remplace ou retire (liste vide) le lot de tests\ncomplémentaires d'un composant et d'un outil de test. Campagne en attente d'approbation ou en\npause ; le plan change et doit être approuvé à nouveau.",
+  "type": "object",
+  "properties": {
+    "component": {
+      "$ref": "#/$defs/ComponentRoot"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OverlayFile"
+      },
+      "maxItems": 20
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "component",
+    "tool",
+    "files"
+  ],
+  "$defs": {
+    "ComponentRoot": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(\\.|(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*)$"
+    },
+    "OverlayFile": {
+      "description": "Fichier texte posé sur la copie jetable du dépôt.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "maxLength": 40960
+        },
+        "path": {
+          "description": "Relatif à la racine du dépôt.",
+          "$ref": "#/$defs/RelativeDocPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    },
+    "Tool": {
+      "description": "Outil du registre d'adaptateurs.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pytest",
+            "pip_audit",
+            "bandit",
+            "npm_audit",
+            "cargo_test",
+            "cargo_audit"
+          ]
+        },
+        {
+          "description": "Scripts de test existants du `package.json`.",
+          "type": "string",
+          "const": "npm_test"
+        }
+      ]
+    }
+  }
+}

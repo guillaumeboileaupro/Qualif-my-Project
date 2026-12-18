@@ -15,11 +15,11 @@ use qmp_contracts::{
     api::{CampaignId, LocalRepoPath, ProjectSource},
     gateway::{
         GATEWAY_PROTOCOL_VERSION, GatewayErrorCode, GatewayOperation, GatewayOutcome,
-        GatewayRequest, GatewayResult, ResourceLimits, RunOutcome, StepId,
+        GatewayRequest, GatewayResult, OverlayFile, ResourceLimits, RunOutcome, StepId,
     },
     plan::ComponentRoot,
 };
-use qmp_domain::{CommitSha, ImageDigest};
+use qmp_domain::{CommitSha, ImageDigest, RelativeDocPath};
 use qmp_gateway::{
     Gateway, client,
     git::{GitConfig, GitOps},
@@ -96,6 +96,8 @@ struct Env {
     socket: PathBuf,
     source: ProjectSource,
     sha: CommitSha,
+    /// Données de la passerelle.
+    data: PathBuf,
 }
 
 /// Dépôt local commité, passerelle (avec ou sans runner) servie sur un socket privé.
@@ -166,6 +168,7 @@ fn env_limited(with_runner: bool, limit: usize) -> Env {
                 .unwrap_or_else(|e| panic!("{e}")),
         },
         sha,
+        data: base.join("gateway"),
     }
 }
 
@@ -197,6 +200,17 @@ fn run_in(
     image: ImageDigest,
     root: &str,
 ) -> GatewayOutcome {
+    run_with(env, campaign, id, image, root, Vec::new())
+}
+
+fn run_with(
+    env: &Env,
+    campaign: CampaignId,
+    id: &str,
+    image: ImageDigest,
+    root: &str,
+    overlay: Vec<OverlayFile>,
+) -> GatewayOutcome {
     call(
         env,
         GatewayOperation::RunnerRun {
@@ -213,6 +227,7 @@ fn run_in(
                 timeout_seconds: 300,
                 scratch_mib: 32,
             },
+            overlay,
         },
     )
 }
@@ -280,9 +295,88 @@ fn unknown_steps_unlisted_images_and_unknown_shas_are_refused() {
                 timeout_seconds: 30,
                 scratch_mib: 32,
             },
+            overlay: Vec::new(),
         },
     );
     assert_eq!(error_code(&outcome), Some(GatewayErrorCode::RefNotFound));
+}
+
+fn file(path: &str, content: &str) -> OverlayFile {
+    OverlayFile {
+        path: RelativeDocPath::try_from(path.to_owned()).unwrap_or_else(|e| panic!("{e}")),
+        content: content.to_owned(),
+    }
+}
+
+/// Dossier temporaire des fichiers complémentaires vide ou absent.
+fn no_overlay_left(env: &Env) -> bool {
+    fs::read_dir(env.data.join("overlays")).map_or(true, |mut d| d.next().is_none())
+}
+
+#[test]
+fn supplementary_files_are_added_to_the_copy_and_removed_afterwards() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    let added = vec![
+        file("src/tests/test_new.py", "nouveau\n"),
+        file("NEW.md", "n\n"),
+    ];
+    let outcome = run_with(&env, campaign, "list", image(), ".", added);
+    let GatewayOutcome::Ok {
+        result: GatewayResult::RunnerFinished { report },
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        report.stdout,
+        "./NEW.md\n./README.md\n./src/app.py\n./src/tests/test_new.py\nlisez-moi\n"
+    );
+    assert!(no_overlay_left(&env));
+    // Le même SHA, sans complément : l'instantané est resté intact.
+    let outcome = run(&env, campaign, "list", image());
+    assert!(
+        matches!(&outcome, GatewayOutcome::Ok { result: GatewayResult::RunnerFinished { report } }
+            if report.stdout == "./README.md\n./src/app.py\nlisez-moi\n"),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn supplementary_files_never_replace_or_escape_the_snapshot() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    for (root, files) in [
+        // Fichier existant : un complément ne remplace jamais un fichier du dépôt.
+        (".", vec![file("src/app.py", "print(2)\n")]),
+        // Sous un fichier existant.
+        (".", vec![file("README.md/x.py", "x")]),
+        // Hors du composant.
+        ("src", vec![file("other/x.py", "x")]),
+        // En double.
+        (".", vec![file("a.py", "1"), file("a.py", "2")]),
+    ] {
+        let outcome = run_with(&env, campaign, "list", image(), root, files.clone());
+        assert_eq!(
+            error_code(&outcome),
+            Some(GatewayErrorCode::InvalidRequest),
+            "{files:?}"
+        );
+    }
+    // Trop volumineux pour un lot : chaque fichier est valide, leur somme dépasse la limite.
+    let part = "x".repeat(25 * 1024);
+    let big = vec![file("big1.py", &part), file("big2.py", &part)];
+    assert_eq!(
+        error_code(&run_with(&env, campaign, "list", image(), ".", big)),
+        Some(GatewayErrorCode::InvalidRequest)
+    );
+    assert!(no_overlay_left(&env));
 }
 
 #[test]

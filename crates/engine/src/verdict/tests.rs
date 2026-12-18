@@ -93,6 +93,29 @@ fn runs(first: Observation, second: Option<Observation>) -> ToolRuns {
 }
 
 fn judge(list: Vec<(Tool, ToolRuns)>, specs: &[(Provenance, &str)]) -> CampaignResult {
+    judge_with(&plan(), list, None, specs)
+}
+
+/// Lot de tests complémentaires `pytest` à la racine.
+fn with_batch() -> CampaignPlan {
+    let mut p = plan();
+    p.supplements.push(qmp_contracts::plan::PlannedSupplement {
+        component: ComponentRoot::repository(),
+        tool: Tool::Pytest,
+        overlay: sha256('e'),
+        files: vec![ok(RelativeDocPath::try_from(
+            "tests/test_new.py".to_owned(),
+        ))],
+    });
+    p
+}
+
+fn judge_with(
+    plan: &CampaignPlan,
+    list: Vec<(Tool, ToolRuns)>,
+    batch: Option<ToolRuns>,
+    specs: &[(Provenance, &str)],
+) -> CampaignResult {
     let specs: Vec<Specification> = specs
         .iter()
         .enumerate()
@@ -107,11 +130,16 @@ fn judge(list: Vec<(Tool, ToolRuns)>, specs: &[(Provenance, &str)]) -> CampaignR
         .into_iter()
         .map(|(t, r)| ((ComponentRoot::repository(), t), r))
         .collect();
+    let supplements: Runs = batch
+        .into_iter()
+        .map(|r| ((ComponentRoot::repository(), Tool::Pytest), r))
+        .collect();
     assess(&Assessment {
         campaign: CampaignId(Uuid::nil()),
-        plan: &plan(),
+        plan,
         plan_sha256: &sha256('d'),
         runs: &runs,
+        supplements: &supplements,
         requirements: &extract(&specs),
         budget: BudgetUse {
             allowed_seconds: 60,
@@ -404,4 +432,117 @@ fn limits_are_always_published() {
             .iter()
             .any(|l| matches!(l, Limit::TechnologyNotVerified { files: 1, .. }))
     );
+}
+
+fn batch_control(r: &CampaignResult) -> &ControlResult {
+    r.controls
+        .iter()
+        .find(|c| c.id == "S1")
+        .unwrap_or_else(|| panic!("controle S1 absent"))
+}
+
+#[test]
+fn a_batch_is_judged_on_the_tests_it_adds_only() {
+    let spec = "F01 : a\nF02 : b\nF03 : c\nF04 : d\n";
+    let status = |r: &CampaignResult, id: &str| {
+        r.requirements
+            .iter()
+            .find(|x| x.id == id)
+            .map(|x| (x.status, x.reason))
+    };
+    // Suite existante : F02 échoue de façon reproductible.
+    let base = tests(&["test_f01"], &["test_f02"]);
+    let list = || vec![(Tool::Pytest, runs(base.clone(), Some(base.clone())))];
+    // Avec le lot : F03 réussit, F04 échoue deux fois ; l'échec de F02 n'est pas imputé au lot.
+    let with = tests(&["test_f01", "test_f03"], &["test_f02", "test_f04"]);
+    let r = judge_with(
+        &with_batch(),
+        list(),
+        Some(runs(with.clone(), Some(with))),
+        &[(Provenance::Documented, spec)],
+    );
+    let s = batch_control(&r);
+    assert_eq!(
+        (s.status, s.reason),
+        (ControlStatus::NonConforme, VerdictReason::ReproducedAnomaly)
+    );
+    let failed: Vec<Option<&str>> = s
+        .anomalies
+        .iter()
+        .map(|a| failed_name(&a.finding))
+        .collect();
+    assert_eq!(failed, [Some("test_f04")]);
+    assert_eq!(s.supplement, Some(sha256('e')));
+    let t = s.tests.unwrap_or_else(|| panic!("comptes absents"));
+    assert_eq!((t.total, t.passed, t.failed), (2, 1, 1));
+    // Le contrôle de la suite existante est inchangé.
+    assert_eq!(
+        verdict(&r, Axis::Functional, Tool::Pytest),
+        (ControlStatus::NonConforme, VerdictReason::ReproducedAnomaly)
+    );
+    // Traçabilité : F03 et F04 sont reliés au lot.
+    assert_eq!(
+        status(&r, "F03"),
+        Some((ControlStatus::Conforme, VerdictReason::LinkedTestsPassed))
+    );
+    assert_eq!(
+        status(&r, "F04"),
+        Some((ControlStatus::NonConforme, VerdictReason::LinkedTestFailed))
+    );
+    let f03 = r.requirements.iter().find(|x| x.id == "F03");
+    assert!(f03.is_some_and(|x| x.traces.iter().all(|t| t.control == "S1")));
+    // Un test existant n'est jamais attribué au lot.
+    let f01 = r.requirements.iter().find(|x| x.id == "F01");
+    assert!(
+        f01.is_some_and(|x| !x.traces.is_empty() && x.traces.iter().all(|t| t.control != "S1"))
+    );
+    assert!(r.limits.contains(&Limit::SupplementaryTestsNotIntegrated));
+    assert!(!r.limits.contains(&Limit::ExistingTestsOnly));
+    assert_eq!(r.controls_summary.non_conforme, 2);
+}
+
+#[test]
+fn a_batch_without_reference_run_or_collected_test_is_not_verified() {
+    let base = tests(&["test_f01"], &[]);
+    let same = || runs(base.clone(), None);
+    let p = with_batch();
+    // Rien de collecté : même suite avec ou sans le lot.
+    let r = judge_with(&p, vec![(Tool::Pytest, same())], Some(same()), &[]);
+    assert_eq!(
+        (batch_control(&r).status, batch_control(&r).reason),
+        (
+            ControlStatus::NonVerifie,
+            VerdictReason::NoSupplementaryTest
+        )
+    );
+    // Sans exécution de référence.
+    let r = judge_with(&p, Vec::new(), Some(same()), &[]);
+    assert_eq!(batch_control(&r).reason, VerdictReason::PartialAnalysis);
+    // Lot jamais exécuté.
+    let r = judge_with(&p, vec![(Tool::Pytest, same())], None, &[]);
+    assert_eq!(batch_control(&r).reason, VerdictReason::BudgetExhausted);
+    // Tous les tests ajoutés réussissent.
+    let ok_batch = tests(&["test_f01", "test_f09"], &[]);
+    let r = judge_with(
+        &p,
+        vec![(Tool::Pytest, same())],
+        Some(runs(ok_batch, None)),
+        &[],
+    );
+    let s = batch_control(&r);
+    assert_eq!(
+        (s.status, s.reason),
+        (ControlStatus::Conforme, VerdictReason::NoAnomaly)
+    );
+    assert!(s.justification.contains("1 test"), "{}", s.justification);
+    // Échec ajouté non reproduit : à examiner.
+    let flaky = tests(&["test_f01"], &["test_f09"]);
+    let fixed = tests(&["test_f01", "test_f09"], &[]);
+    let r = judge_with(
+        &p,
+        vec![(Tool::Pytest, same())],
+        Some(runs(flaky, Some(fixed))),
+        &[],
+    );
+    assert_eq!(batch_control(&r).status, ControlStatus::NonVerifie);
 }

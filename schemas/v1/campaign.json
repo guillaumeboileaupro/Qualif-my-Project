@@ -180,6 +180,13 @@
         "resources": {
           "$ref": "#/$defs/ResourceBudget"
         },
+        "supplements": {
+          "description": "Au plus un lot par composant et outil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedSupplement"
+          }
+        },
         "tools": {
           "type": "array",
           "items": {
@@ -450,6 +457,11 @@
           "description": "Composants ou axes nouveaux : plus de code exécuté.",
           "type": "string",
           "const": "scope"
+        },
+        {
+          "description": "Tests complémentaires nouveaux ou modifiés : plus de code exécuté.",
+          "type": "string",
+          "const": "supplements"
         }
       ]
     },
@@ -558,6 +570,39 @@
           "type": "string",
           "const": "not_verified"
         }
+      ]
+    },
+    "PlannedSupplement": {
+      "description": "Tests complémentaires indépendants (F05, T12) : fichiers ajoutés à la copie jetable du\ndépôt, jamais au dépôt, puis exécutés par l'outil de test du composant. Rapportés à part.",
+      "type": "object",
+      "properties": {
+        "component": {
+          "$ref": "#/$defs/ComponentRoot"
+        },
+        "files": {
+          "description": "Fichiers ajoutés, relatifs à la racine du dépôt, triés.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelativeDocPath"
+          },
+          "maxItems": 20,
+          "minItems": 1
+        },
+        "overlay": {
+          "description": "Empreinte SHA-256 du lot (artefact de la campagne) : ce qui est approuvé.",
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "tool": {
+          "description": "Outil de test qui les exécute (`pytest` ou `cargo_test`).",
+          "$ref": "#/$defs/Tool"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "component",
+        "tool",
+        "overlay",
+        "files"
       ]
     },
     "PlannedTool": {

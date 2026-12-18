@@ -6,7 +6,10 @@
 //! - une analyse statique seule ne confirme rien : ses constats restent à examiner ;
 //! - une mesure sans seuil validé ne donne pas de verdict ;
 //! - une exigence n'est conforme que par des tests qui portent son identifiant, jamais par la
-//!   réussite globale des tests.
+//!   réussite globale des tests ;
+//! - un lot de tests complémentaires n'est jugé que sur les tests qu'il ajoute ([`supplement`]).
+
+mod supplement;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -96,6 +99,8 @@ pub struct Assessment<'a> {
     pub plan: &'a CampaignPlan,
     pub plan_sha256: &'a ArtifactRef,
     pub runs: &'a Runs,
+    /// Exécutions avec les lots de tests complémentaires du plan.
+    pub supplements: &'a Runs,
     pub requirements: &'a Extraction,
     pub budget: BudgetUse,
 }
@@ -387,6 +392,10 @@ fn explain(axis: Axis, reason: VerdictReason, total: u32) -> String {
         VerdictReason::RequirementNotValidated => {
             "Exigence inférée, non validée par l'utilisateur.".to_owned()
         }
+        VerdictReason::NoSupplementaryTest => {
+            "L'outil n'a collecté aucun test ajouté par le lot : nom ou emplacement non reconnu."
+                .to_owned()
+        }
     }
 }
 
@@ -470,6 +479,7 @@ fn control(index: usize, planned: &PlannedControl, input: &Assessment<'_>) -> Co
         anomalies: verdict.anomalies,
         anomalies_total: verdict.total,
         evidence,
+        supplement: None,
     }
 }
 
@@ -508,11 +518,25 @@ const fn worst(a: TracedOutcome, b: TracedOutcome) -> TracedOutcome {
     }
 }
 
-/// Liens de chaque exigence : (contrôle, test) et résultat le plus défavorable.
-fn traces(input: &Assessment<'_>) -> Vec<BTreeMap<(String, String), TracedOutcome>> {
+/// Liens de chaque exigence : (contrôle, test) et résultat le plus défavorable. `added` : tests
+/// ajoutés par les lots complémentaires, par contrôle.
+fn traces(
+    input: &Assessment<'_>,
+    added: &[(String, Vec<(String, TracedOutcome)>)],
+) -> Vec<BTreeMap<(String, String), TracedOutcome>> {
     let requirements = &input.requirements.requirements;
     let linker = Linker::new(requirements);
     let mut out = vec![BTreeMap::new(); requirements.len()];
+    for (control, tests) in added {
+        for (test, outcome) in tests {
+            for index in linker.links(test) {
+                out[index]
+                    .entry((control.clone(), test.clone()))
+                    .and_modify(|o| *o = worst(*o, *outcome))
+                    .or_insert(*outcome);
+            }
+        }
+    }
     for ((component, tool), runs) in input.runs {
         let Some(a) = runs.first.completed() else {
             continue;
@@ -632,7 +656,9 @@ fn limits(input: &Assessment<'_>) -> Vec<Limit> {
     if !components.is_empty() {
         out.push(Limit::ComponentsNotSelected { components });
     }
-    if plan.axes.contains(&Axis::Functional) {
+    if !plan.supplements.is_empty() {
+        out.push(Limit::SupplementaryTestsNotIntegrated);
+    } else if plan.axes.contains(&Axis::Functional) {
         out.push(Limit::ExistingTestsOnly);
     }
     if plan.axes.contains(&Axis::Security) {
@@ -685,16 +711,23 @@ pub fn assess(input: &Assessment<'_>) -> CampaignResult {
         .enumerate()
         .map(|(i, c)| control(i, c, input))
         .collect();
+    let mut added = Vec::new();
+    for (i, s) in input.plan.supplements.iter().enumerate() {
+        let (control, links) = supplement::assess(i, s, input);
+        added.push((control.id.clone(), links));
+        controls.push(control);
+    }
     let failures_complete = input
         .runs
         .iter()
+        .chain(input.supplements)
         .filter(|((_, tool), _)| is_test_tool(*tool))
         .all(|(_, runs)| failures_are_known(runs));
     let mut requirements: Vec<RequirementResult> = input
         .requirements
         .requirements
         .iter()
-        .zip(traces(input))
+        .zip(traces(input, &added))
         .map(|(r, links)| requirement(r, links, failures_complete))
         .collect();
     let controls_summary = StatusCounts::of(controls.iter().map(|c| c.status));

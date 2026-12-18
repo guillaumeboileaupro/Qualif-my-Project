@@ -5,6 +5,8 @@
 //! - `POST /v1/campaigns/{id}/approve` approuve exactement le plan lu (empreinte `plan_sha256`).
 //! - `POST /v1/campaigns/{id}/plan` révise le plan ; `POST /v1/campaigns/{id}/resume` refuse un
 //!   plan qui élargit les permissions approuvées.
+//! - `POST /v1/campaigns/{id}/supplements` dépose un lot de tests complémentaires (T12), validé
+//!   contre l'instantané et conservé en artefact ; le plan change et doit être réapprouvé.
 //! - Approuvée ou reprise, la campagne s'exécute en arrière-plan ; `POST .../cancel` l'arrête et
 //!   `GET .../results` donne les verdicts, une fois la campagne terminée.
 
@@ -21,12 +23,16 @@ use qmp_contracts::{
     api::{
         AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignScope,
         CreateCampaignRequest, ErrorCode, PlanView, ProjectId, RevisePlanRequest,
+        SupplementRequest,
     },
     plan::{CampaignPlan, ResourceBudget},
     result::CampaignResult,
 };
 use qmp_domain::{CampaignState, CommitSha};
-use qmp_engine::PlanError;
+use qmp_engine::{
+    PlanError,
+    supplements::{self, SupplementError},
+};
 use qmp_storage::{CampaignRecord, StorageError};
 use uuid::Uuid;
 
@@ -95,6 +101,25 @@ fn plan_failure(error: &PlanError) -> Failure {
         StatusCode::UNPROCESSABLE_ENTITY,
         ErrorCode::InvalidValue,
         message,
+    )
+    .with_fields(vec![field.to_owned()])
+}
+
+fn supplement_failure(error: &SupplementError) -> Failure {
+    let field = match error {
+        SupplementError::Serialization => return internal(),
+        SupplementError::UnsupportedTool => "/tool",
+        SupplementError::NotPlanned => "/component",
+        SupplementError::TooLarge
+        | SupplementError::Duplicate(_)
+        | SupplementError::OutsideComponent(_)
+        | SupplementError::NotATestFile(_)
+        | SupplementError::Exists(_) => "/files",
+    };
+    Failure::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::InvalidValue,
+        "lot de tests complementaires refuse",
     )
     .with_fields(vec![field.to_owned()])
 }
@@ -207,9 +232,78 @@ pub async fn revise(
         request.resources,
     )
     .await?;
+    // Les lots complémentaires restent tant que leur contrôle fonctionnel est prévu.
+    let previous = state
+        .storage
+        .campaign_plan(id)
+        .await
+        .map_err(campaign_failure)?;
+    let plan = supplements::carry_over(&previous.plan, plan);
     state
         .storage
         .revise_plan(id, &request.scope, &plan)
+        .await
+        .map_err(campaign_failure)?;
+    Ok(Json(current(&state, id).await?))
+}
+
+pub async fn supplement(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<Campaign>, Failure> {
+    let id = campaign_id(&id)?;
+    let request: SupplementRequest = validation::parse("supplement-request", &headers, body)?;
+    let record = state.storage.campaign(id).await.map_err(campaign_failure)?;
+    // Vérifié avant de conserver l'artefact ; la révision le vérifie à nouveau.
+    if !matches!(
+        record.state,
+        CampaignState::AwaitingApproval | CampaignState::Paused
+    ) {
+        return Err(campaign_failure(StorageError::WrongState {
+            expected: CampaignState::AwaitingApproval,
+            actual: record.state,
+        }));
+    }
+    let stored = state
+        .storage
+        .campaign_plan(id)
+        .await
+        .map_err(campaign_failure)?;
+    let project = state
+        .storage
+        .project(record.project_id)
+        .await
+        .map_err(|e| storage_failure(&e))?
+        .ok_or_else(internal)?;
+    let (_, manifest) = ensure_snapshot(
+        &state,
+        record.project_id,
+        &project.source,
+        &record.commit_sha,
+    )
+    .await?;
+    let planned = match supplements::validate(&stored.plan, &manifest, &request)
+        .map_err(|e| supplement_failure(&e))?
+    {
+        None => None,
+        Some(valid) => {
+            let stored = state
+                .storage
+                .put_artifact(id, valid.bytes.as_slice())
+                .await
+                .map_err(campaign_failure)?;
+            if stored != valid.planned.overlay {
+                return Err(internal());
+            }
+            Some(valid.planned)
+        }
+    };
+    let plan = supplements::with_supplement(&stored.plan, &request, planned);
+    state
+        .storage
+        .revise_plan(id, &record.scope, &plan)
         .await
         .map_err(campaign_failure)?;
     Ok(Json(current(&state, id).await?))

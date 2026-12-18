@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    gateway::ArtifactRef,
-    plan::{AiProvider, CampaignPlan, ComponentRoot, Permission, ResourceBudget},
+    gateway::{ArtifactRef, OverlayFile},
+    plan::{AiProvider, CampaignPlan, ComponentRoot, Permission, ResourceBudget, Tool},
 };
 
 /// Nombre maximal de documents par requête d'ingestion.
@@ -220,6 +220,18 @@ pub struct RevisePlanRequest {
     pub ai: AiRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourceBudget>,
+}
+
+/// `POST /v1/campaigns/{id}/supplements` : dépose, remplace ou retire (liste vide) le lot de tests
+/// complémentaires d'un composant et d'un outil de test. Campagne en attente d'approbation ou en
+/// pause ; le plan change et doit être approuvé à nouveau.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SupplementRequest {
+    pub component: ComponentRoot,
+    pub tool: Tool,
+    #[schemars(length(max = 20))]
+    pub files: Vec<OverlayFile>,
 }
 
 /// `POST /v1/campaigns/{id}/approve` : approuve exactement le plan présenté.

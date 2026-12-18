@@ -272,6 +272,153 @@ async fn an_approved_campaign_yields_justified_verdicts_and_traced_requirements(
     assert!(!sent[0].contains("def sub"), "{}", sent[0]);
 }
 
+/// Rangées (identifiant, statut, raison) d'une liste du résultat, triées.
+fn rows(result: &Value, key: &str, name: &str) -> Vec<(String, String, String)> {
+    let mut out: Vec<_> = result[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            (
+                text(&c[name]),
+                text(&c["status"]),
+                text(&c["reason"]["code"]),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Campagne fonctionnelle du projet calculatrice, avec un lot de tests complémentaires déposé.
+/// Renvoie la campagne et l'entrée du lot dans son plan.
+async fn with_batch(env: &Env) -> (String, Value, Value) {
+    let (project, sha) = calculator(env).await;
+    let (status, campaign) = post(
+        &env.app,
+        "/v1/campaigns",
+        &json!({"project_id": project, "commit_sha": sha,
+                "scope": {"mode": "custom", "axes": ["functional"]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{campaign}");
+    let id = campaign["id"].as_str().unwrap_or_default().to_owned();
+    let uri = format!("/v1/campaigns/{id}/supplements");
+    // Un test existant n'est jamais remplacé.
+    let (status, body) = post(
+        &env.app,
+        &uri,
+        &json!({"component": ".", "tool": "pytest",
+                "files": [{"path": "tests/test_calc.py", "content": "def test_x(): pass\n"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // Lot : F03 (division absente) échoue, F01 réussit.
+    let extra = "from calc import add\n\n\ndef test_f01_add_negative():\n    \
+                 assert add(-1, -2) == -3\n\n\ndef test_f03_div():\n    \
+                 from calc import div\n    assert div(6, 3) == 2\n";
+    let (status, campaign) = post(
+        &env.app,
+        &uri,
+        &json!({"component": ".", "tool": "pytest",
+                "files": [{"path": "tests/test_extra.py", "content": extra}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{campaign}");
+    assert_valid("campaign", &campaign);
+    let batch = &campaign["planning"]["plan"]["supplements"][0];
+    assert_eq!(batch["files"], json!(["tests/test_extra.py"]), "{campaign}");
+    let batch = batch.clone();
+    (id, campaign, batch)
+}
+
+#[tokio::test]
+async fn submitted_tests_run_on_the_copy_and_are_judged_apart() {
+    let Some(env) = docker_env().await else {
+        return;
+    };
+    let (id, campaign, batch) = with_batch(&env).await;
+    let uri = format!("/v1/campaigns/{id}/supplements");
+    let (status, body) = post(
+        &env.app,
+        &format!("/v1/campaigns/{id}/approve"),
+        &json!({"plan_sha256": campaign["planning"]["sha256"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        settled(&env, &id, Duration::from_mins(15)).await,
+        "completed"
+    );
+    let (status, result) = get(&env.app, &format!("/v1/campaigns/{id}/results")).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_valid("campaign-result", &result);
+    let own = |rows: &[(&str, &str, &str)]| -> Vec<(String, String, String)> {
+        rows.iter()
+            .map(|(a, b, c)| ((*a).to_owned(), (*b).to_owned(), (*c).to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        rows(&result, "requirements", "id"),
+        own(&[
+            ("F01", "conforme", "linked_tests_passed"),
+            ("F02", "non_conforme", "linked_test_failed"),
+            ("F03", "non_conforme", "linked_test_failed"),
+        ]),
+        "{result}"
+    );
+    // Contrôle du lot à part : seul l'échec ajouté lui est imputé.
+    let controls = result["controls"].as_array().cloned().unwrap_or_default();
+    let s1 = controls.iter().find(|c| c["id"] == "S1");
+    let s1 = s1.unwrap_or_else(|| panic!("S1 absent : {result}"));
+    assert_eq!(
+        (s1["status"].as_str(), s1["reason"]["code"].as_str()),
+        (Some("non_conforme"), Some("reproduced_anomaly")),
+        "{s1}"
+    );
+    let failed: Vec<&str> = s1["anomalies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["finding"]["test"].as_str())
+        .collect();
+    assert_eq!(failed.len(), 1, "{s1}");
+    assert!(failed[0].contains("test_f03_div"), "{s1}");
+    assert_eq!(
+        (
+            s1["tests"]["total"].as_u64(),
+            s1["tests"]["failed"].as_u64()
+        ),
+        (Some(2), Some(1))
+    );
+    assert_eq!(s1["supplement"], batch["overlay"]);
+    let f03 = result["requirements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["id"] == "F03");
+    assert!(
+        f03.is_some_and(|r| r["traces"][0]["control"] == "S1"),
+        "{f03:?}"
+    );
+    let limits = result["limits"].to_string();
+    assert!(
+        limits.contains("supplementary_tests_not_integrated"),
+        "{limits}"
+    );
+    // Le dépôt n'est pas modifié ; un lot n'est plus accepté une fois la campagne terminée.
+    assert!(!env.repo.join("tests/test_extra.py").exists());
+    let (status, _) = post(
+        &env.app,
+        &uri,
+        &json!({"component": ".", "tool": "pytest", "files": []}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(containers(&id), "");
+}
+
 #[tokio::test]
 async fn cancelling_stops_the_running_container() {
     let Some(env) = docker_env().await else {

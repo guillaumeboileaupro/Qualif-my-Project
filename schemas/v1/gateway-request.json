@@ -118,6 +118,14 @@
               "type": "string",
               "const": "runner_run"
             },
+            "overlay": {
+              "description": "Fichiers nouveaux posés sur la copie jetable avant l'étape (tests complémentaires) ;\njamais un fichier de l'instantané. Au plus [`MAX_SUPPLEMENT_FILES`](crate::plan::MAX_SUPPLEMENT_FILES),\n[`MAX_OVERLAY_BYTES`](crate::plan::MAX_OVERLAY_BYTES) en JSON.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OverlayFile"
+              },
+              "maxItems": 20
+            },
             "source": {
               "$ref": "#/$defs/ProjectSource"
             },
@@ -244,6 +252,25 @@
       "minLength": 2,
       "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
     },
+    "OverlayFile": {
+      "description": "Fichier texte posé sur la copie jetable du dépôt.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "maxLength": 40960
+        },
+        "path": {
+          "description": "Relatif à la racine du dépôt.",
+          "$ref": "#/$defs/RelativeDocPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
+      ]
+    },
     "ProjectSource": {
       "description": "Origine du dépôt à qualifier (F01).",
       "oneOf": [
@@ -284,6 +311,12 @@
           ]
         }
       ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
     },
     "RepoSlug": {
       "type": "string",

@@ -1,0 +1,10 @@
+{
+  "component": ".",
+  "tool": "pytest",
+  "files": [
+    {
+      "path": "tests/test_extra.py",
+      "content": "def test_f03_div():\n    assert True\n"
+    }
+  ]
+}
