@@ -88,7 +88,10 @@ async fn a_campaign_is_driven_from_the_command_line() {
 
     let args = ["start", id, sha, "--axes", "functional", "--component", "."];
     let campaign = cli.json(&args).await;
-    assert_eq!(campaign["scope"]["axes"], serde_json::json!(["functional"]));
+    assert_eq!(
+        campaign["scope"],
+        serde_json::json!({"mode": "custom", "axes": ["functional"], "components": ["."]})
+    );
     let cid = campaign["id"].as_str().unwrap_or_default();
     let plan = campaign["planning"]["sha256"].as_str().unwrap_or_default();
     // Le plan complet et la commande d'approbation exacte sont affichés.

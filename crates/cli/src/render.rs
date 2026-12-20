@@ -218,12 +218,20 @@ mod tests {
     #[test]
     fn untrusted_text_never_drives_the_terminal() {
         let hostile = "ok\u{1b}[2J\r\n\u{9b}31m\u{202e}x\u{7f}";
-        let shown = plain(hostile);
-        assert!(!shown.chars().any(unsafe_char), "{shown:?}");
-        assert!(shown.starts_with("ok"));
+        // Attendu écrit en clair, sans passer par la fonction vérifiée.
+        assert_eq!(
+            plain(hostile),
+            "ok\u{fffd}[2J\u{fffd}\u{fffd}\u{fffd}31m\u{fffd}x\u{fffd}"
+        );
+        for c in ['\u{200e}', '\u{200f}', '\u{202a}', '\u{2066}', '\u{2069}'] {
+            assert_eq!(plain(&c.to_string()), "\u{fffd}", "{c:?}");
+        }
+        assert_eq!(plain("é → 漢"), "é → 漢");
         let value = json!({"a": hostile, "b": [1]});
         let text = super::json(&value);
-        assert!(!text.chars().any(|c| c != '\n' && unsafe_char(c)));
+        for c in ['\u{1b}', '\r', '\u{9b}', '\u{202e}', '\u{7f}'] {
+            assert!(!text.contains(c), "{c:?}");
+        }
         assert_eq!(serde_json::from_str::<Value>(&text).ok(), Some(value));
     }
 }

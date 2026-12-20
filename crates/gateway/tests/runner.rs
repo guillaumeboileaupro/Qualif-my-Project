@@ -677,3 +677,30 @@ fn a_patch_never_replaces_a_directory_or_collides_with_added_tests() {
     assert_eq!(error_code(&outcome), Some(GatewayErrorCode::InvalidRequest));
     assert!(no_overlay_left(&env));
 }
+
+/// Application arrêtée en pleine étape puis relancée : l'étape orpheline s'arrête avant la reprise.
+#[test]
+fn a_new_step_replaces_the_orphan_of_the_same_campaign_only() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    let other = CampaignId(Uuid::new_v4());
+    thread::scope(|scope| {
+        let orphan = scope.spawn(|| run(&env, campaign, "slow", image()));
+        let untouched = scope.spawn(|| run(&env, other, "slow", image()));
+        wait_running(campaign);
+        wait_running(other);
+        let start = Instant::now();
+        let report = finished(run(&env, campaign, "list", image()));
+        assert_eq!(report.exit_code, Some(0), "{report:?}");
+        assert!(start.elapsed() < Duration::from_secs(60));
+        let orphan = orphan.join().unwrap_or_else(|_| panic!("fil"));
+        assert_eq!(finished(orphan).outcome, RunOutcome::Killed);
+        assert!(!untouched.is_finished());
+        call(&env, GatewayOperation::RunnerKill { campaign_id: other });
+        let untouched = untouched.join().unwrap_or_else(|_| panic!("fil"));
+        assert_eq!(finished(untouched).outcome, RunOutcome::Killed);
+    });
+}
