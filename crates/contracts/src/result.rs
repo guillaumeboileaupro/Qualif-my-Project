@@ -133,6 +133,9 @@ pub struct ControlResult {
     pub anomalies: Vec<Anomaly>,
     /// Anomalies rapportées par l'outil, y compris celles au-delà de la liste.
     pub anomalies_total: u32,
+    /// Fichiers non analysés ou dépendances ignorées par l'outil ; absent si aucun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_analysed: Option<u32>,
     /// Enregistrements d'étapes (artefacts) sur lesquels repose le statut.
     pub evidence: Vec<ArtifactRef>,
     /// Contrôle de tests complémentaires (`S1`, `S2`...) : empreinte du lot exécuté. Seuls les
@@ -221,6 +224,10 @@ pub enum Limit {
     /// Tests complémentaires soumis par l'API : exécutés sur une copie jetable, jamais intégrés
     /// au dépôt ; leur pertinence n'est pas validée par l'outil.
     SupplementaryTestsNotIntegrated,
+    /// Requalification d'un patch : le résultat porte sur la copie patchée, pas sur le dépôt.
+    PatchedCopy,
+    /// Résultat de la campagne d'origine indisponible (purgé) : pas de comparaison.
+    BaseResultUnavailable,
 }
 
 /// Nombre d'éléments par statut.
@@ -373,4 +380,92 @@ pub struct CampaignResult {
     /// Présente si le plan approuvé autorise au moins un fournisseur IA.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai: Option<AiReview>,
+    /// Requalification d'un patch : comparaison avec la campagne d'origine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
+}
+
+/// Issue d'un patch candidat, de la plus défavorable à la plus favorable.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchOutcome {
+    /// Des tests ont disparu ou sont ignorés : le patch affaiblit les tests (refusé, F10).
+    Weakens,
+    /// Affaiblissement impossible à exclure : voir [`Weakening::NotCheckable`].
+    Unverified,
+    /// Au moins un statut se dégrade ou un échec apparaît.
+    Regresses,
+    /// Aucun changement observé.
+    NoChange,
+    /// Au moins un échec disparaît ou un statut s'améliore, sans dégradation.
+    Improves,
+}
+
+/// Changement de statut d'un contrôle (`C1`, `S1`...) ou d'une exigence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StatusChange {
+    pub id: String,
+    pub before: ControlStatus,
+    pub after: ControlStatus,
+}
+
+/// Échec de test apparu ou disparu, dans un contrôle.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestChange {
+    pub control: String,
+    pub test: String,
+}
+
+/// Affaiblissement des tests d'un contrôle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Weakening {
+    /// Moins de tests exécutés qu'avant.
+    TestsRemoved {
+        control: String,
+        before: u32,
+        after: u32,
+    },
+    /// Plus de tests ignorés qu'avant.
+    TestsSkipped {
+        control: String,
+        before: u32,
+        after: u32,
+    },
+    /// Contrôle ou exigence (`control`) dont l'avant ou l'après ne peut pas être comparé : comptes
+    /// de tests absents, échecs au-delà de la liste nommée, plus contrôlé, analyse devenue absente
+    /// ou partielle, ou non conforme devenu non vérifié.
+    NotCheckable { control: String },
+}
+
+/// Nombre d'anomalies d'un contrôle hors tests (sécurité, dépendances...), avant et après.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnomalyChange {
+    pub control: String,
+    pub before: u32,
+    pub after: u32,
+}
+
+/// Comparaison avant / après d'une requalification (F10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Comparison {
+    pub base_campaign: CampaignId,
+    pub outcome: PatchOutcome,
+    /// Contrôles dont le statut change.
+    pub controls: Vec<StatusChange>,
+    /// Exigences dont le statut change.
+    pub requirements: Vec<StatusChange>,
+    /// Échecs de test disparus.
+    pub fixed: Vec<TestChange>,
+    /// Échecs de test apparus.
+    pub regressions: Vec<TestChange>,
+    /// Contrôles hors tests dont le nombre d'anomalies change.
+    pub anomalies: Vec<AnomalyChange>,
+    pub weakened: Vec<Weakening>,
 }

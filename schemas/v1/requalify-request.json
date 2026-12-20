@@ -1,0 +1,49 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/requalify-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RequalifyRequest",
+  "description": "`POST /v1/campaigns/{id}/requalifications` : patch candidat sur une campagne terminée. Crée une\ncampagne de requalification au même SHA, avec le plan approuvé de la campagne d'origine et le\npatch ; elle attend l'approbation.",
+  "type": "object",
+  "properties": {
+    "files": {
+      "description": "Fichiers remplacés ou ajoutés, contenu complet. Jamais un fichier de test.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OverlayFile"
+      },
+      "maxItems": 20,
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "files"
+  ],
+  "$defs": {
+    "OverlayFile": {
+      "description": "Fichier texte posé sur la copie jetable du dépôt.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string",
+          "maxLength": 40960
+        },
+        "path": {
+          "description": "Relatif à la racine du dépôt.",
+          "$ref": "#/$defs/RelativeDocPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    }
+  }
+}

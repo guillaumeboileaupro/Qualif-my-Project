@@ -211,6 +211,18 @@ fn run_with(
     root: &str,
     overlay: Vec<OverlayFile>,
 ) -> GatewayOutcome {
+    run_patched(env, campaign, id, image, root, Vec::new(), overlay)
+}
+
+fn run_patched(
+    env: &Env,
+    campaign: CampaignId,
+    id: &str,
+    image: ImageDigest,
+    root: &str,
+    patch: Vec<OverlayFile>,
+    overlay: Vec<OverlayFile>,
+) -> GatewayOutcome {
     call(
         env,
         GatewayOperation::RunnerRun {
@@ -228,6 +240,7 @@ fn run_with(
                 scratch_mib: 32,
             },
             overlay,
+            patch,
         },
     )
 }
@@ -296,6 +309,7 @@ fn unknown_steps_unlisted_images_and_unknown_shas_are_refused() {
                 scratch_mib: 32,
             },
             overlay: Vec::new(),
+            patch: Vec::new(),
         },
     );
     assert_eq!(error_code(&outcome), Some(GatewayErrorCode::RefNotFound));
@@ -589,4 +603,77 @@ fn prepared_dependencies_follow_the_component_and_are_released() {
             result: GatewayResult::RunnerReleased { removed: false }
         }
     );
+}
+
+#[test]
+fn a_patch_replaces_files_of_the_copy_only() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    let patch = vec![file("README.md", "corrige\n"), file("src/new.py", "n\n")];
+    let tests = vec![file("src/tests/test_x.py", "t\n")];
+    let outcome = run_patched(&env, campaign, "list", image(), ".", patch, tests);
+    let GatewayOutcome::Ok {
+        result: GatewayResult::RunnerFinished { report },
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        report.stdout,
+        "./README.md\n./src/app.py\n./src/new.py\n./src/tests/test_x.py\ncorrige\n"
+    );
+    assert!(no_overlay_left(&env));
+    let outcome = run(&env, campaign, "list", image());
+    assert!(
+        matches!(&outcome, GatewayOutcome::Ok { result: GatewayResult::RunnerFinished { report } }
+            if report.stdout == "./README.md\n./src/app.py\nlisez-moi\n"),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_patch_never_replaces_a_directory_or_collides_with_added_tests() {
+    if !docker_ready() {
+        return;
+    }
+    let env = env(true);
+    let campaign = CampaignId(Uuid::new_v4());
+    for (patch, tests) in [
+        // Un dossier n'est jamais remplacé.
+        (vec![file("src", "x")], Vec::new()),
+        // Sous un fichier.
+        (vec![file("README.md/x.py", "x")], Vec::new()),
+        // Même chemin dans le patch et les tests.
+        (vec![file("src/t.py", "1")], vec![file("src/t.py", "2")]),
+        // Imbriqués, malgré un chemin intermédiaire dans l'ordre de tri.
+        (
+            vec![file("a", "1"), file("a-x", "2")],
+            vec![file("a/t.py", "3")],
+        ),
+        // Un test ajouté ne remplace jamais un fichier, même patché ailleurs.
+        (vec![file("NEW.md", "1")], vec![file("src/app.py", "2")]),
+    ] {
+        let outcome = run_patched(&env, campaign, "list", image(), ".", patch.clone(), tests);
+        assert_eq!(
+            error_code(&outcome),
+            Some(GatewayErrorCode::InvalidRequest),
+            "{patch:?}"
+        );
+    }
+    // Patch et tests ajoutés tiennent ensemble dans la limite.
+    let part = "x".repeat(25 * 1024);
+    let outcome = run_patched(
+        &env,
+        campaign,
+        "list",
+        image(),
+        ".",
+        vec![file("p.py", &part)],
+        vec![file("t.py", &part)],
+    );
+    assert_eq!(error_code(&outcome), Some(GatewayErrorCode::InvalidRequest));
+    assert!(no_overlay_left(&env));
 }

@@ -43,43 +43,69 @@ impl Drop for OverlayDir {
     }
 }
 
-/// Vérifie les fichiers contre l'instantané `tree` et le composant.
+/// Chemin dans l'instantané : `Ok(true)` si c'est un fichier régulier, `Ok(false)` s'il est
+/// absent ; refusé s'il passe par un fichier ou désigne autre chose qu'un fichier.
+fn existing_file(tree: &Path, path: &str) -> Result<bool, Failure> {
+    let mut at = tree.to_path_buf();
+    let segments: Vec<&str> = path.split('/').collect();
+    for (i, segment) in segments.iter().enumerate() {
+        at.push(segment);
+        let last = i + 1 == segments.len();
+        match fs::symlink_metadata(&at) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Ok(meta) if meta.is_dir() && !last => {}
+            Ok(meta) if meta.is_file() && last => return Ok(true),
+            _ => return Err(refused("chemin en conflit avec l'instantane")),
+        }
+    }
+    Ok(false)
+}
+
+/// Vérifie le patch et les fichiers complémentaires contre l'instantané `tree` et le composant.
+/// Le patch peut remplacer un fichier de l'instantané ; un fichier complémentaire est toujours
+/// nouveau, dans le composant. Aucun chemin n'en contient un autre.
 pub(crate) fn check(
     tree: &Path,
     component: &ComponentRoot,
+    patch: &[OverlayFile],
     files: &[OverlayFile],
 ) -> Result<(), Failure> {
-    if files.len() > MAX_SUPPLEMENT_FILES {
+    if files.len() > MAX_SUPPLEMENT_FILES || patch.len() > MAX_SUPPLEMENT_FILES {
         return Err(refused("trop de fichiers complementaires"));
     }
-    let size = serde_json::to_vec(files).map_or(usize::MAX, |b| b.len());
-    if size > MAX_OVERLAY_BYTES {
+    let size = |f: &[OverlayFile]| serde_json::to_vec(f).map_or(usize::MAX, |b| b.len());
+    if size(files).saturating_add(size(patch)) > MAX_OVERLAY_BYTES {
         return Err(refused("fichiers complementaires trop volumineux"));
     }
     let mut seen = BTreeSet::new();
-    for file in files {
-        let path = file.path.as_str();
-        if !seen.insert(path) {
+    for file in patch.iter().chain(files) {
+        if !seen.insert(file.path.as_str()) {
             return Err(refused("fichier complementaire en double"));
         }
-        if !component.contains(path) {
+    }
+    // Au plus 40 chemins : comparaison deux à deux.
+    let nested = seen.iter().any(|outer| {
+        seen.iter().any(|inner| {
+            inner
+                .strip_prefix(outer)
+                .is_some_and(|r| r.starts_with('/'))
+        })
+    });
+    if nested {
+        return Err(refused("fichiers complementaires imbriques"));
+    }
+    for file in patch {
+        existing_file(tree, file.path.as_str())?;
+    }
+    for file in files {
+        let added = file.path.as_str();
+        if !component.contains(added) {
             return Err(refused("fichier complementaire hors du composant"));
         }
-        // Chaque dossier parent existant doit être un dossier ; le fichier ne doit pas exister.
-        let mut at = tree.to_path_buf();
-        let segments: Vec<&str> = path.split('/').collect();
-        for (i, segment) in segments.iter().enumerate() {
-            at.push(segment);
-            let last = i + 1 == segments.len();
-            match fs::symlink_metadata(&at) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                Ok(meta) if meta.is_dir() && !last => {}
-                _ => {
-                    return Err(refused(
-                        "fichier complementaire deja present dans l'instantane",
-                    ));
-                }
-            }
+        if existing_file(tree, added)? {
+            return Err(refused(
+                "fichier complementaire deja present dans l'instantane",
+            ));
         }
     }
     Ok(())
@@ -87,7 +113,7 @@ pub(crate) fn check(
 
 /// Écrit les fichiers dans un dossier neuf sous `root` (dossiers 0755, fichiers 0644 : lisibles
 /// par l'utilisateur non privilégié du conteneur).
-pub(crate) fn write(root: &Path, files: &[OverlayFile]) -> Result<OverlayDir, Failure> {
+pub(crate) fn write(root: &Path, files: &[&OverlayFile]) -> Result<OverlayDir, Failure> {
     let io = |e: std::io::Error| Failure::internal(&format!("complement : {e}"));
     git::create_private_dir(root).map_err(Failure::from)?;
     let dir = OverlayDir(root.join(uuid::Uuid::new_v4().simple().to_string()));

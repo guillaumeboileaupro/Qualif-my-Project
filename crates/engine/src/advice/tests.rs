@@ -179,6 +179,7 @@ fn control(id: &str, risk: Risk, anomalies: usize) -> ControlResult {
             })
             .collect(),
         anomalies_total: u32::try_from(anomalies).unwrap_or(0),
+        not_analysed: None,
         evidence: Vec::new(),
         supplement: None,
     }
@@ -202,6 +203,7 @@ fn result(id: CampaignId, controls: Vec<ControlResult>) -> CampaignResult {
             exhausted: false,
         },
         ai: None,
+        comparison: None,
     }
 }
 

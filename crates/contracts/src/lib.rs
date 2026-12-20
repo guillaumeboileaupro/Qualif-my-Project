@@ -55,6 +55,14 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::RevisePlanRequest>("revise-plan-request"),
         ),
         (
+            "requalify-request",
+            schema_for::<api::RequalifyRequest>("requalify-request"),
+        ),
+        (
+            "patch-export",
+            schema_for::<api::PatchExport>("patch-export"),
+        ),
+        (
             "supplement-request",
             schema_for::<api::SupplementRequest>("supplement-request"),
         ),

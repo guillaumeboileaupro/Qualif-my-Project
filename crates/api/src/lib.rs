@@ -108,6 +108,11 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
             "/v1/campaigns/{id}/supplements",
             post(campaigns::supplement),
         )
+        .route(
+            "/v1/campaigns/{id}/requalifications",
+            post(campaigns::requalify),
+        )
+        .route("/v1/campaigns/{id}/patch", get(campaigns::patch))
         .route("/v1/campaigns/{id}/approve", post(campaigns::approve))
         .route("/v1/campaigns/{id}/resume", post(campaigns::resume))
         .route("/v1/campaigns/{id}/cancel", post(campaigns::cancel))

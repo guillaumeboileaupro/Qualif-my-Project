@@ -41,6 +41,7 @@ fn control(message: &str) -> ControlResult {
             confirmation: Confirmation::Unconfirmed,
         }],
         anomalies_total: 1,
+        not_analysed: None,
         evidence: vec![ArtifactRef::try_from("a".repeat(64)).unwrap_or_else(|e| panic!("{e}"))],
         supplement: None,
     }

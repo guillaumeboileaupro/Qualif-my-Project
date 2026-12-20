@@ -1,0 +1,115 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/patch-export.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PatchExport",
+  "description": "`GET /v1/campaigns/{id}/patch` : patch vérifié, à appliquer par l'utilisateur. Disponible\nseulement si la requalification l'a jugé `improves`.",
+  "type": "object",
+  "properties": {
+    "base_campaign": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "campaign_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportedFile"
+      }
+    },
+    "outcome": {
+      "$ref": "#/$defs/PatchOutcome"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "campaign_id",
+    "base_campaign",
+    "commit_sha",
+    "outcome",
+    "files"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ExportedFile": {
+      "description": "Fichier d'un patch exporté.",
+      "type": "object",
+      "properties": {
+        "base_sha256": {
+          "description": "Empreinte attendue du fichier avant application ; absente pour un fichier ajouté.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "PatchOutcome": {
+      "description": "Issue d'un patch candidat, de la plus défavorable à la plus favorable.",
+      "oneOf": [
+        {
+          "description": "Des tests ont disparu ou sont ignorés : le patch affaiblit les tests (refusé, F10).",
+          "type": "string",
+          "const": "weakens"
+        },
+        {
+          "description": "Affaiblissement impossible à exclure : voir [`Weakening::NotCheckable`].",
+          "type": "string",
+          "const": "unverified"
+        },
+        {
+          "description": "Au moins un statut se dégrade ou un échec apparaît.",
+          "type": "string",
+          "const": "regresses"
+        },
+        {
+          "description": "Aucun changement observé.",
+          "type": "string",
+          "const": "no_change"
+        },
+        {
+          "description": "Au moins un échec disparaît ou un statut s'améliore, sans dégradation.",
+          "type": "string",
+          "const": "improves"
+        }
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    }
+  }
+}

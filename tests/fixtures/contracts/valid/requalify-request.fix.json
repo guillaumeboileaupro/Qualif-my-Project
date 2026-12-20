@@ -1,0 +1,8 @@
+{
+  "files": [
+    {
+      "path": "calc.py",
+      "content": "def sub(a, b):\n    return a - b\n"
+    }
+  ]
+}

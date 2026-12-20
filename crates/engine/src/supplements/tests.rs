@@ -1,9 +1,9 @@
 //! Validation des lots de tests complémentaires.
 
 use qmp_contracts::{
-    api::{AiRequest, AxisSet, CampaignScope},
+    api::{AiRequest, AxisSet, CampaignId, CampaignScope},
     gateway::SnapshotFile,
-    plan::{ComponentRoot, Permission},
+    plan::{ComponentRoot, PatchedFile, Permission, PlannedPatch},
 };
 use qmp_domain::{CommitSha, RelativeDocPath};
 
@@ -272,4 +272,33 @@ fn a_new_or_changed_batch_needs_a_new_approval_and_survives_revisions() {
     assert_eq!(kept.supplements, with.supplements);
     let dropped = carry_over(&with, plan(&m, &[Axis::Security]));
     assert!(dropped.supplements.is_empty());
+}
+
+#[test]
+fn a_batch_never_meets_the_patch_which_revisions_keep() {
+    let m = repo();
+    let mut patched = plan(&m, &[Axis::Functional]);
+    let file = |p: &str| PatchedFile {
+        path: RelativeDocPath::try_from(p.to_owned()).unwrap_or_else(|e| panic!("{e}")),
+        base_sha256: None,
+    };
+    patched.patch = Some(PlannedPatch {
+        base_campaign: CampaignId(uuid::Uuid::nil()),
+        overlay: ArtifactRef::try_from("e".repeat(64)).unwrap_or_else(|e| panic!("{e}")),
+        files: vec![file("fresh/mod.py"), file("tests/a.py")],
+    });
+    for conflict in ["tests/a.py", "tests/a.py/test_x.py", "fresh/mod.py"] {
+        let r = request(".", Tool::Pytest, &[(conflict, "x")]);
+        assert!(
+            matches!(validate(&patched, &m, &r), Err(SupplementError::Exists(_))),
+            "{conflict}"
+        );
+    }
+    let r = request(".", Tool::Pytest, &[("tests/test_n.py", "x")]);
+    assert!(check(&m, &patched, &r).is_some());
+    let revised = carry_over(&patched, plan(&m, &[Axis::Functional]));
+    assert_eq!(revised.patch, patched.patch);
+    assert!(revised.widenings(&patched).is_empty());
+    let unpatched = plan(&m, &[Axis::Functional]);
+    assert_eq!(patched.widenings(&unpatched), [Permission::Patch]);
 }

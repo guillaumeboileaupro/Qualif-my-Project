@@ -238,6 +238,7 @@ pub(super) fn assess(
         measures: Vec::new(),
         anomalies: out.verdict.anomalies,
         anomalies_total: out.verdict.total,
+        not_analysed: None,
         evidence,
         supplement: Some(s.overlay.clone()),
     };

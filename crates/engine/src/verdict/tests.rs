@@ -315,6 +315,9 @@ fn security_findings_are_judged_by_their_strength() {
         };
         let r = judge(vec![(Tool::PipAudit, runs(o, None))], &[]);
         assert_eq!(verdict(&r, Axis::Security, Tool::PipAudit).0, expected);
+        // Ce que l'outil n'a pas analysé reste visible (comparaison d'un patch).
+        let shown = of(&r, Axis::Security, Tool::PipAudit).not_analysed;
+        assert_eq!(shown, (skipped > 0).then_some(skipped));
     }
 }
 

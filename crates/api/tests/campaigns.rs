@@ -327,6 +327,12 @@ async fn a_running_campaign_can_be_cancelled_and_never_yields_results() {
     )
     .await;
     let conflict = (StatusCode::CONFLICT, json!("invalid_state"));
+    // Campagne non terminée : pas de requalification, et pas de patch à exporter.
+    let patch = json!({"files": [{"path": "api/app.py", "content": "x = 1\n"}]});
+    let (status, body) = post(&env.app, &uri(&campaign, "requalifications"), &patch).await;
+    assert_eq!((status, body["code"].clone()), conflict);
+    let (status, _) = get(&env.app, &uri(&campaign, "patch")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     // Pas encore approuvée : rien à annuler, aucun résultat.
     let (status, body) = post(&env.app, &uri(&campaign, "cancel"), &json!({})).await;
     assert_eq!((status, body["code"].clone()), conflict);
@@ -364,6 +370,11 @@ async fn unknown_campaigns_are_not_found() {
         let (status, _) = post(&env.app, &uri(&missing, action), &json!({})).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{action}");
     }
-    let (status, _) = get(&env.app, &uri(&missing, "results")).await;
+    for read in ["results", "patch"] {
+        let (status, _) = get(&env.app, &uri(&missing, read)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{read}");
+    }
+    let patch = json!({"files": [{"path": "a.py", "content": "x"}]});
+    let (status, _) = post(&env.app, &uri(&missing, "requalifications"), &patch).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

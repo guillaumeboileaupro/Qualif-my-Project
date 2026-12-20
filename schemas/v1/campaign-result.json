@@ -26,6 +26,17 @@
     "commit_sha": {
       "$ref": "#/$defs/CommitSha"
     },
+    "comparison": {
+      "description": "Requalification d'un patch : comparaison avec la campagne d'origine.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Comparison"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "controls": {
       "description": "Triés par risque décroissant, puis dans l'ordre du plan.",
       "type": "array",
@@ -308,6 +319,31 @@
         "confirmation"
       ]
     },
+    "AnomalyChange": {
+      "description": "Nombre d'anomalies d'un contrôle hors tests (sécurité, dépendances...), avant et après.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "before": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "control": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "before",
+        "after"
+      ]
+    },
     "ArtifactRef": {
       "type": "string",
       "maxLength": 64,
@@ -355,6 +391,71 @@
       "maxLength": 64,
       "minLength": 40,
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "Comparison": {
+      "description": "Comparaison avant / après d'une requalification (F10).",
+      "type": "object",
+      "properties": {
+        "anomalies": {
+          "description": "Contrôles hors tests dont le nombre d'anomalies change.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnomalyChange"
+          }
+        },
+        "base_campaign": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "controls": {
+          "description": "Contrôles dont le statut change.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StatusChange"
+          }
+        },
+        "fixed": {
+          "description": "Échecs de test disparus.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestChange"
+          }
+        },
+        "outcome": {
+          "$ref": "#/$defs/PatchOutcome"
+        },
+        "regressions": {
+          "description": "Échecs de test apparus.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestChange"
+          }
+        },
+        "requirements": {
+          "description": "Exigences dont le statut change.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StatusChange"
+          }
+        },
+        "weakened": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Weakening"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base_campaign",
+        "outcome",
+        "controls",
+        "requirements",
+        "fixed",
+        "regressions",
+        "anomalies",
+        "weakened"
+      ]
     },
     "ComponentRoot": {
       "type": "string",
@@ -444,6 +545,15 @@
           "items": {
             "$ref": "#/$defs/RunMeasure"
           }
+        },
+        "not_analysed": {
+          "description": "Fichiers non analysés ou dépendances ignorées par l'outil ; absent si aucun.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         },
         "reason": {
           "$ref": "#/$defs/VerdictReason"
@@ -1012,6 +1122,34 @@
           "required": [
             "code"
           ]
+        },
+        {
+          "description": "Requalification d'un patch : le résultat porte sur la copie patchée, pas sur le dépôt.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "patched_copy"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Résultat de la campagne d'origine indisponible (purgé) : pas de comparaison.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "base_result_unavailable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
         }
       ]
     },
@@ -1055,6 +1193,36 @@
           "description": "Sortie absente, tronquée ou non conforme au résumé attendu.",
           "type": "string",
           "const": "invalid_output"
+        }
+      ]
+    },
+    "PatchOutcome": {
+      "description": "Issue d'un patch candidat, de la plus défavorable à la plus favorable.",
+      "oneOf": [
+        {
+          "description": "Des tests ont disparu ou sont ignorés : le patch affaiblit les tests (refusé, F10).",
+          "type": "string",
+          "const": "weakens"
+        },
+        {
+          "description": "Affaiblissement impossible à exclure : voir [`Weakening::NotCheckable`].",
+          "type": "string",
+          "const": "unverified"
+        },
+        {
+          "description": "Au moins un statut se dégrade ou un échec apparaît.",
+          "type": "string",
+          "const": "regresses"
+        },
+        {
+          "description": "Aucun changement observé.",
+          "type": "string",
+          "const": "no_change"
+        },
+        {
+          "description": "Au moins un échec disparaît ou un statut s'améliore, sans dégradation.",
+          "type": "string",
+          "const": "improves"
         }
       ]
     },
@@ -1184,6 +1352,27 @@
         "duration_ms"
       ]
     },
+    "StatusChange": {
+      "description": "Changement de statut d'un contrôle (`C1`, `S1`...) ou d'une exigence.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/ControlStatus"
+        },
+        "before": {
+          "$ref": "#/$defs/ControlStatus"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "before",
+        "after"
+      ]
+    },
     "StatusCounts": {
       "description": "Nombre d'éléments par statut.",
       "type": "object",
@@ -1215,6 +1404,23 @@
         "non_conforme",
         "non_verifie",
         "non_applicable"
+      ]
+    },
+    "TestChange": {
+      "description": "Échec de test apparu ou disparu, dans un contrôle.",
+      "type": "object",
+      "properties": {
+        "control": {
+          "type": "string"
+        },
+        "test": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "control",
+        "test"
       ]
     },
     "TestCounts": {
@@ -1652,6 +1858,89 @@
           "additionalProperties": false,
           "required": [
             "code"
+          ]
+        }
+      ]
+    },
+    "Weakening": {
+      "description": "Affaiblissement des tests d'un contrôle.",
+      "oneOf": [
+        {
+          "description": "Moins de tests exécutés qu'avant.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "before": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "control": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "tests_removed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "control",
+            "before",
+            "after"
+          ]
+        },
+        {
+          "description": "Plus de tests ignorés qu'avant.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "before": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "control": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "tests_skipped"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "control",
+            "before",
+            "after"
+          ]
+        },
+        {
+          "description": "Contrôle ou exigence (`control`) dont l'avant ou l'après ne peut pas être comparé : comptes\nde tests absents, échecs au-delà de la liste nommée, plus contrôlé, analyse devenue absente\nou partielle, ou non conforme devenu non vérifié.",
+          "type": "object",
+          "properties": {
+            "control": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "not_checkable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "control"
           ]
         }
       ]
