@@ -546,6 +546,15 @@
             "$ref": "#/$defs/RunMeasure"
           }
         },
+        "not_analysed": {
+          "description": "Fichiers non analysés ou dépendances ignorées par l'outil ; absent si aucun.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "reason": {
           "$ref": "#/$defs/VerdictReason"
         },
@@ -1917,7 +1926,7 @@
           ]
         },
         {
-          "description": "Contrôle ou exigence (`control`) dont l'avant ou l'après ne peut pas être comparé : comptes\nde tests absents, plus contrôlé, ou non conforme devenu non vérifié.",
+          "description": "Contrôle ou exigence (`control`) dont l'avant ou l'après ne peut pas être comparé : comptes\nde tests absents, échecs au-delà de la liste nommée, plus contrôlé, analyse devenue absente\nou partielle, ou non conforme devenu non vérifié.",
           "type": "object",
           "properties": {
             "control": {

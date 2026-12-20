@@ -478,6 +478,7 @@ fn control(index: usize, planned: &PlannedControl, input: &Assessment<'_>) -> Co
         measures,
         anomalies: verdict.anomalies,
         anomalies_total: verdict.total,
+        not_analysed: first.map(|o| o.skipped).filter(|n| *n > 0),
         evidence,
         supplement: None,
     }

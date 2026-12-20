@@ -210,7 +210,8 @@ fn control(
                 confirmation: Confirmation::Reproduced,
             })
             .collect(),
-        anomalies_total: 0,
+        anomalies_total: u32::try_from(failed.len()).unwrap_or(0),
+        not_analysed: None,
         evidence: Vec::new(),
         supplement: None,
     }
@@ -421,4 +422,72 @@ fn other_anomalies_count_and_an_unverified_failure_is_not_a_fix() {
         &result(Vec::new(), vec![requirement("F02", NonVerifie)]),
     );
     assert_eq!(untested.outcome, PatchOutcome::Unverified);
+}
+
+#[test]
+fn a_lost_or_partial_analysis_is_never_an_improvement() {
+    // Bandit seul : signalement non confirmé, donc `non_verifie` avant comme après.
+    let bandit = |reason: VerdictReason, total: u32, not_analysed: Option<u32>| {
+        let mut c = security(NonVerifie, total);
+        c.reason = reason;
+        c.not_analysed = not_analysed;
+        result(vec![c], Vec::new())
+    };
+    let found = VerdictReason::UnconfirmedAnomaly;
+    let outcome = |b: &CampaignResult, a: &CampaignResult| compare(base(), b, a).outcome;
+    let before = bandit(found, 2, None);
+    for lost in [
+        bandit(VerdictReason::PartialAnalysis, 0, Some(1)),
+        bandit(VerdictReason::BudgetExhausted, 0, None),
+        // Anomalies restantes, mais un fichier n'est plus analysé.
+        bandit(found, 2, Some(1)),
+    ] {
+        assert_eq!(outcome(&before, &lost), PatchOutcome::Unverified);
+    }
+    // Déjà partielle avant : la baisse peut venir d'un autre fichier non analysé.
+    assert_eq!(
+        outcome(&bandit(found, 2, Some(1)), &bandit(found, 1, Some(1))),
+        PatchOutcome::Unverified
+    );
+    assert_eq!(
+        outcome(&before, &bandit(found, 1, None)),
+        PatchOutcome::Improves
+    );
+}
+
+#[test]
+fn failures_beyond_the_named_list_are_not_ignored() {
+    let tests = |names: &[&str], failed: u32, total: u32| {
+        let mut c = control("C1", NonConforme, Some((300, 0)), names);
+        c.tests = c.tests.map(|t| TestCounts { failed, ..t });
+        c.anomalies_total = total;
+        result(vec![c], Vec::new())
+    };
+    let outcome = |b: &CampaignResult, a: &CampaignResult| compare(base(), b, a).outcome;
+    // Listes tronquées identiques : un échec a pu en remplacer un autre.
+    assert_eq!(
+        outcome(&tests(&["a"], 201, 201), &tests(&["a"], 201, 201)),
+        PatchOutcome::Unverified
+    );
+    // Tronquée avant : `b` n'est peut-être pas nouveau.
+    assert_eq!(
+        outcome(&tests(&["a"], 2, 2), &tests(&["b"], 1, 1)),
+        PatchOutcome::Unverified
+    );
+    // Tronquée avant, complète après sans nom nouveau : correction prouvée.
+    assert_eq!(
+        outcome(&tests(&["a", "b"], 3, 3), &tests(&["a"], 1, 1)),
+        PatchOutcome::Improves
+    );
+    // Même nom, un échec de plus.
+    assert_eq!(
+        outcome(&tests(&["a"], 1, 1), &tests(&["a"], 2, 1)),
+        PatchOutcome::Unverified
+    );
+    // Union de deux exécutions tronquées : liste longue, mais peut-être incomplète.
+    let names: Vec<String> = (0..=MAX_FINDINGS).map(|i| format!("t{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let count = u32::try_from(names.len()).unwrap_or(0);
+    let long = tests(&names, count, count);
+    assert_eq!(outcome(&long, &long), PatchOutcome::Unverified);
 }

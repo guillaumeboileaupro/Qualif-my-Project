@@ -133,6 +133,9 @@ pub struct ControlResult {
     pub anomalies: Vec<Anomaly>,
     /// Anomalies rapportées par l'outil, y compris celles au-delà de la liste.
     pub anomalies_total: u32,
+    /// Fichiers non analysés ou dépendances ignorées par l'outil ; absent si aucun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_analysed: Option<u32>,
     /// Enregistrements d'étapes (artefacts) sur lesquels repose le statut.
     pub evidence: Vec<ArtifactRef>,
     /// Contrôle de tests complémentaires (`S1`, `S2`...) : empreinte du lot exécuté. Seuls les
@@ -434,7 +437,8 @@ pub enum Weakening {
         after: u32,
     },
     /// Contrôle ou exigence (`control`) dont l'avant ou l'après ne peut pas être comparé : comptes
-    /// de tests absents, plus contrôlé, ou non conforme devenu non vérifié.
+    /// de tests absents, échecs au-delà de la liste nommée, plus contrôlé, analyse devenue absente
+    /// ou partielle, ou non conforme devenu non vérifié.
     NotCheckable { control: String },
 }
 

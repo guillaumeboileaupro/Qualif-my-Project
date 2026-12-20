@@ -18,10 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use qmp_contracts::{
     api::CampaignId,
     gateway::{ArtifactRef, OverlayFile, SnapshotManifest},
+    observation::MAX_FINDINGS,
     plan::{CampaignPlan, MAX_OVERLAY_BYTES, MAX_SUPPLEMENT_FILES, PatchedFile, PlannedPatch},
     result::{
         AnomalyChange, CampaignResult, Comparison, ControlResult, PatchOutcome, StatusChange,
-        TestChange, Weakening,
+        TestChange, VerdictReason, Weakening,
     },
 };
 use qmp_domain::{Axis, ControlStatus, RelativeDocPath};
@@ -207,6 +208,36 @@ const fn unproven(before: ControlStatus, after: ControlStatus) -> bool {
         )
 }
 
+/// Des échecs du contrôle manquent dans sa liste nommée. L'union de deux exécutions peut dépasser
+/// [`MAX_FINDINGS`] en étant tronquée : seul un total qui tient dans la limite est complet.
+fn truncated(c: &ControlResult) -> bool {
+    let total = usize::try_from(c.anomalies_total).unwrap_or(usize::MAX);
+    total > c.anomalies.len() || total > MAX_FINDINGS
+}
+
+/// Le contrôle a été exécuté et jugé, même sans conclure.
+const fn assessed(reason: VerdictReason) -> bool {
+    !matches!(
+        reason,
+        VerdictReason::PartialAnalysis
+            | VerdictReason::ToolNotRun { .. }
+            | VerdictReason::StepRefused { .. }
+            | VerdictReason::BudgetExhausted
+            | VerdictReason::NoRegisteredTool
+            | VerdictReason::NoSupplementaryTest
+    )
+}
+
+/// L'analyse d'après ne couvre plus ce que couvrait celle d'avant : moins d'anomalies n'y prouve
+/// aucune correction.
+fn analysis_lost(b: &ControlResult, a: &ControlResult) -> bool {
+    let (old, new) = (b.not_analysed.unwrap_or(0), a.not_analysed.unwrap_or(0));
+    unproven(b.status, a.status)
+        || (assessed(b.reason) && !assessed(a.reason))
+        || new > old
+        || (new > 0 && a.anomalies_total < b.anomalies_total)
+}
+
 /// Échecs et comptes de tests d'un contrôle fonctionnel.
 fn compare_tests(out: &mut Comparison, b: &ControlResult, a: &ControlResult) {
     let control = || a.id.clone();
@@ -219,8 +250,20 @@ fn compare_tests(out: &mut Comparison, b: &ControlResult, a: &ControlResult) {
             .collect()
     };
     let (old, new) = (failures(b), failures(a));
-    out.fixed.extend(changes(&old, &new));
-    out.regressions.extend(changes(&new, &old));
+    let appeared = changes(&new, &old);
+    let failed = |c: &ControlResult| c.tests.map_or(0, |t| t.failed.saturating_add(t.errors));
+    // Une liste tronquée avant fait passer un ancien échec pour nouveau ; tronquée après, elle
+    // cache un nouvel échec. De même si le nombre d'échecs augmente sans nom nouveau.
+    if truncated(a)
+        || (truncated(b) && !appeared.is_empty())
+        || (failed(a) > failed(b) && appeared.is_empty())
+    {
+        out.weakened
+            .push(Weakening::NotCheckable { control: control() });
+    } else {
+        out.fixed.extend(changes(&old, &new));
+        out.regressions.extend(appeared);
+    }
     match (b.tests, a.tests) {
         (Some(tb), Some(ta)) => {
             if ta.total < tb.total {
@@ -304,7 +347,7 @@ pub fn compare(base: CampaignId, before: &CampaignResult, after: &CampaignResult
         };
         out.controls
             .extend(status_change(&a.id, b.status, a.status));
-        if unproven(b.status, a.status) {
+        if analysis_lost(b, a) {
             out.weakened.push(Weakening::NotCheckable {
                 control: a.id.clone(),
             });
