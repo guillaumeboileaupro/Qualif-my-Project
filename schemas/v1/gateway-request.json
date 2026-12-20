@@ -126,6 +126,14 @@
               },
               "maxItems": 20
             },
+            "patch": {
+              "description": "Patch candidat posé avant `overlay` : un fichier peut remplacer un fichier de\nl'instantané, jamais un dossier. `patch` et `overlay` tiennent ensemble dans\n[`MAX_OVERLAY_BYTES`](crate::plan::MAX_OVERLAY_BYTES).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OverlayFile"
+              },
+              "maxItems": 20
+            },
             "source": {
               "$ref": "#/$defs/ProjectSource"
             },

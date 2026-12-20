@@ -203,6 +203,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             step,
             limits,
             overlay,
+            patch,
         } => {
             let runner = gateway.runner()?;
             let step = gateway.steps.get(step).ok_or(Failure {
@@ -216,11 +217,12 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 Ok(ops.snapshot_dir(commit_sha).join("tree"))
             })?;
             component_dir(&tree, component)?;
-            overlay::check(&tree, component, overlay)?;
-            let overlay = if overlay.is_empty() {
+            overlay::check(&tree, component, patch, overlay)?;
+            let added: Vec<&_> = patch.iter().chain(overlay).collect();
+            let overlay = if added.is_empty() {
                 None
             } else {
-                Some(overlay::write(&gateway.overlays_dir, overlay)?)
+                Some(overlay::write(&gateway.overlays_dir, &added)?)
             };
             let deps_archive = match step.deps {
                 Deps::None => None,

@@ -9,6 +9,9 @@
 //!   contre l'instantané et conservé en artefact ; le plan change et doit être réapprouvé.
 //! - Approuvée ou reprise, la campagne s'exécute en arrière-plan ; `POST .../cancel` l'arrête et
 //!   `GET .../results` donne les verdicts, une fois la campagne terminée.
+//! - `POST /v1/campaigns/{id}/requalifications` crée, pour une campagne terminée, une campagne de
+//!   requalification d'un patch candidat ; `GET /v1/campaigns/{id}/patch` exporte le patch si la
+//!   comparaison le juge `improves` (T12).
 
 use std::sync::Arc;
 
@@ -22,15 +25,17 @@ use axum::{
 use qmp_contracts::{
     api::{
         AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignScope,
-        CreateCampaignRequest, ErrorCode, PlanView, ProjectId, RevisePlanRequest,
-        SupplementRequest,
+        CreateCampaignRequest, ErrorCode, ExportedFile, PatchExport, PlanView, ProjectId,
+        RequalifyRequest, RevisePlanRequest, SupplementRequest,
     },
+    gateway::{OverlayFile, SnapshotManifest},
     plan::{CampaignPlan, ResourceBudget},
-    result::CampaignResult,
+    result::{CampaignResult, PatchOutcome},
 };
 use qmp_domain::{CampaignState, CommitSha};
 use qmp_engine::{
     PlanError,
+    patches::{self, PatchError},
     supplements::{self, SupplementError},
 };
 use qmp_storage::{CampaignRecord, StorageError};
@@ -247,6 +252,27 @@ pub async fn revise(
     Ok(Json(current(&state, id).await?))
 }
 
+/// Manifeste de l'instantané de la campagne.
+async fn manifest_of(
+    state: &AppState,
+    record: &CampaignRecord,
+) -> Result<SnapshotManifest, Failure> {
+    let project = state
+        .storage
+        .project(record.project_id)
+        .await
+        .map_err(|e| storage_failure(&e))?
+        .ok_or_else(internal)?;
+    let (_, manifest) = ensure_snapshot(
+        state,
+        record.project_id,
+        &project.source,
+        &record.commit_sha,
+    )
+    .await?;
+    Ok(manifest)
+}
+
 pub async fn supplement(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -271,19 +297,7 @@ pub async fn supplement(
         .campaign_plan(id)
         .await
         .map_err(campaign_failure)?;
-    let project = state
-        .storage
-        .project(record.project_id)
-        .await
-        .map_err(|e| storage_failure(&e))?
-        .ok_or_else(internal)?;
-    let (_, manifest) = ensure_snapshot(
-        &state,
-        record.project_id,
-        &project.source,
-        &record.commit_sha,
-    )
-    .await?;
+    let manifest = manifest_of(&state, &record).await?;
     let planned = match supplements::validate(&stored.plan, &manifest, &request)
         .map_err(|e| supplement_failure(&e))?
     {
@@ -307,6 +321,144 @@ pub async fn supplement(
         .await
         .map_err(campaign_failure)?;
     Ok(Json(current(&state, id).await?))
+}
+
+fn patch_failure(error: &PatchError) -> Failure {
+    let message = match error {
+        PatchError::Serialization => return internal(),
+        PatchError::TooLarge => "patch trop volumineux, avec les lots de tests repris",
+        PatchError::Duplicate(_) => "fichier en double dans le patch",
+        PatchError::TestFile(_) => "un patch ne modifie jamais un fichier de test",
+        PatchError::Conflict(_) => "fichier en conflit avec le depot ou un lot de tests",
+        PatchError::Unchanged(_) => "fichier identique a l'original",
+    };
+    Failure::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::InvalidValue,
+        message,
+    )
+    .with_fields(vec!["/files".to_owned()])
+}
+
+fn invalid_state(message: &str) -> Failure {
+    Failure::new(StatusCode::CONFLICT, ErrorCode::InvalidState, message)
+}
+
+pub async fn requalify(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, Failure> {
+    let base = campaign_id(&id)?;
+    let request: RequalifyRequest = validation::parse("requalify-request", &headers, body)?;
+    let storage = &state.storage;
+    let record = storage.campaign(base).await.map_err(campaign_failure)?;
+    if record.state != CampaignState::Completed {
+        return Err(invalid_state(
+            "seule une campagne terminee peut etre requalifiee",
+        ));
+    }
+    // Le plan exécuté : celui qui a produit le résultat d'origine.
+    let (mut plan, _) = storage
+        .campaign_plan(base)
+        .await
+        .map_err(campaign_failure)?
+        .approved
+        .ok_or_else(internal)?;
+    if plan.patch.is_some() {
+        return Err(invalid_state(
+            "campagne de requalification : soumettre le patch complet sur la campagne d'origine",
+        ));
+    }
+    let manifest = manifest_of(&state, &record).await?;
+    let batches = plan
+        .supplements
+        .iter()
+        .map(|s| storage.artifacts().read(&s.overlay))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| storage_failure(&e))?;
+    let largest = batches.iter().map(Vec::len).max().unwrap_or(0);
+    let valid = patches::validate(base, &plan, &manifest, &request.files, largest)
+        .map_err(|e| patch_failure(&e))?;
+    let overlay = valid.planned.overlay.clone();
+    plan.patch = Some(valid.planned);
+    let id = CampaignId(Uuid::new_v4());
+    storage
+        .create_planned_campaign(id, record.version, &record.scope, &plan)
+        .await
+        .map_err(campaign_failure)?;
+    let stored = storage
+        .put_artifact(id, valid.bytes.as_slice())
+        .await
+        .map_err(campaign_failure)?;
+    if stored != overlay {
+        return Err(internal());
+    }
+    // La nouvelle campagne référence aussi les lots repris.
+    for bytes in &batches {
+        storage
+            .put_artifact(id, bytes.as_slice())
+            .await
+            .map_err(campaign_failure)?;
+    }
+    Ok((StatusCode::CREATED, Json(current(&state, id).await?)).into_response())
+}
+
+pub async fn patch(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<PatchExport>, Failure> {
+    let id = campaign_id(&id)?;
+    let storage = &state.storage;
+    let record = storage.campaign(id).await.map_err(campaign_failure)?;
+    let stored = storage.campaign_plan(id).await.map_err(campaign_failure)?;
+    // Le patch exécuté ; avant approbation, celui du plan courant.
+    let plan = stored.approved.map_or(stored.plan, |(plan, _)| plan);
+    let planned = plan.patch.ok_or_else(|| {
+        Failure::new(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            "campagne sans patch",
+        )
+    })?;
+    let outcome = storage
+        .campaign_result(id)
+        .await
+        .map_err(campaign_failure)?
+        .and_then(|r| r.comparison)
+        .map(|c| c.outcome);
+    // Un patch qui affaiblit les tests, régresse ou ne prouve rien n'est jamais exporté (F10).
+    if outcome != Some(PatchOutcome::Improves) {
+        return Err(invalid_state(
+            "patch non verifie : seul un patch juge improves est exporte",
+        ));
+    }
+    let bytes = storage
+        .artifacts()
+        .read(&planned.overlay)
+        .map_err(|e| storage_failure(&e))?;
+    let contents: Vec<OverlayFile> = serde_json::from_slice(&bytes).map_err(|_| internal())?;
+    if contents.len() != planned.files.len() {
+        return Err(internal());
+    }
+    let files = planned
+        .files
+        .into_iter()
+        .zip(contents)
+        .map(|(p, f)| ExportedFile {
+            path: p.path,
+            base_sha256: p.base_sha256,
+            content: f.content,
+        })
+        .collect();
+    Ok(Json(PatchExport {
+        campaign_id: id,
+        base_campaign: planned.base_campaign,
+        commit_sha: record.commit_sha,
+        outcome: PatchOutcome::Improves,
+        files,
+    }))
 }
 
 pub async fn approve(

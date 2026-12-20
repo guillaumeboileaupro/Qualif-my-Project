@@ -11,7 +11,7 @@ use qmp_domain::{Axis, CommitSha, ImageDigest, InvalidValue, RelativeDocPath};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::gateway::ArtifactRef;
+use crate::{api::CampaignId, gateway::ArtifactRef};
 
 /// Nombre maximal de chemins cités comme preuve par élément détecté.
 pub const MAX_EVIDENCE: usize = 10;
@@ -330,6 +330,32 @@ pub enum Permission {
     CloudData,
     /// Tests complémentaires nouveaux ou modifiés : plus de code exécuté.
     Supplements,
+    /// Patch candidat nouveau ou modifié.
+    Patch,
+}
+
+/// Fichier d'un patch candidat : remplacé ou ajouté sur la copie jetable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchedFile {
+    pub path: RelativeDocPath,
+    /// Empreinte du fichier d'origine dans l'instantané ; absente pour un fichier ajouté.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha256: Option<ArtifactRef>,
+}
+
+/// Patch candidat d'une campagne de requalification (F10, T12) : appliqué à la copie jetable
+/// avant chaque étape, jamais au dépôt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlannedPatch {
+    /// Campagne terminée dont le résultat sert de référence (avant).
+    pub base_campaign: CampaignId,
+    /// Empreinte SHA-256 du patch (artefact de la campagne).
+    pub overlay: ArtifactRef,
+    /// Triés par chemin.
+    #[schemars(length(min = 1, max = 20))]
+    pub files: Vec<PatchedFile>,
 }
 
 /// Tests complémentaires indépendants (F05, T12) : fichiers ajoutés à la copie jetable du
@@ -366,6 +392,9 @@ pub struct CampaignPlan {
     /// Au plus un lot par composant et outil.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supplements: Vec<PlannedSupplement>,
+    /// Requalification d'un patch candidat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PlannedPatch>,
 }
 
 fn widened<T: Ord + Clone>(
@@ -434,6 +463,9 @@ impl CampaignPlan {
             .any(|s| !approved.supplements.contains(s))
         {
             out.push(Permission::Supplements);
+        }
+        if self.patch.is_some() && self.patch != approved.patch {
+            out.push(Permission::Patch);
         }
         out
     }

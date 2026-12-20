@@ -747,6 +747,7 @@ pub fn assess(input: &Assessment<'_>) -> CampaignResult {
         limits: limits(input),
         budget: input.budget,
         ai: None,
+        comparison: None,
     }
 }
 

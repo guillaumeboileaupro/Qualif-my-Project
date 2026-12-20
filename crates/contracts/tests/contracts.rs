@@ -55,6 +55,8 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
         }
         "revise-plan-request" => serde_json::from_value::<api::RevisePlanRequest>(v).is_ok(),
         "supplement-request" => serde_json::from_value::<api::SupplementRequest>(v).is_ok(),
+        "requalify-request" => serde_json::from_value::<api::RequalifyRequest>(v).is_ok(),
+        "patch-export" => serde_json::from_value::<api::PatchExport>(v).is_ok(),
         "approve-campaign-request" => {
             serde_json::from_value::<api::ApproveCampaignRequest>(v).is_ok()
         }
@@ -127,9 +129,10 @@ fn invalid_fixtures_are_rejected_by_types_where_expressible() {
     // Limites portées uniquement par le schéma (bornes numériques, tailles de listes) :
     // le schéma est obligatoire en entrée de l'API et de la passerelle.
     // Le type `Uuid` accepte aussi les formes sans tirets ou `urn:uuid:` : seul le schéma les refuse.
-    const SCHEMA_ONLY: [&str; 7] = [
+    const SCHEMA_ONLY: [&str; 8] = [
         "create-campaign-request.uuid-simple.json",
         "supplement-request.too-many-files.json",
+        "requalify-request.empty.json",
         "revise-plan-request.components-empty.json",
         "revise-plan-request.budget-over-cap.json",
         "submit-documents-request.empty.json",

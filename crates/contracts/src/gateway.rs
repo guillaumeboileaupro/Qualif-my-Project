@@ -170,6 +170,12 @@ pub enum GatewayOperation {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[schemars(length(max = 20))]
         overlay: Vec<OverlayFile>,
+        /// Patch candidat posé avant `overlay` : un fichier peut remplacer un fichier de
+        /// l'instantané, jamais un dossier. `patch` et `overlay` tiennent ensemble dans
+        /// [`MAX_OVERLAY_BYTES`](crate::plan::MAX_OVERLAY_BYTES).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 20))]
+        patch: Vec<OverlayFile>,
     },
     /// Arrête et supprime les conteneurs étiquetés pour la campagne.
     RunnerKill { campaign_id: CampaignId },

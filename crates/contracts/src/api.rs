@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     gateway::{ArtifactRef, OverlayFile},
     plan::{AiProvider, CampaignPlan, ComponentRoot, Permission, ResourceBudget, Tool},
+    result::PatchOutcome,
 };
 
 /// Nombre maximal de documents par requête d'ingestion.
@@ -232,6 +233,40 @@ pub struct SupplementRequest {
     pub tool: Tool,
     #[schemars(length(max = 20))]
     pub files: Vec<OverlayFile>,
+}
+
+/// `POST /v1/campaigns/{id}/requalifications` : patch candidat sur une campagne terminée. Crée une
+/// campagne de requalification au même SHA, avec le plan approuvé de la campagne d'origine et le
+/// patch ; elle attend l'approbation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequalifyRequest {
+    /// Fichiers remplacés ou ajoutés, contenu complet. Jamais un fichier de test.
+    #[schemars(length(min = 1, max = 20))]
+    pub files: Vec<OverlayFile>,
+}
+
+/// Fichier d'un patch exporté.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportedFile {
+    pub path: RelativeDocPath,
+    /// Empreinte attendue du fichier avant application ; absente pour un fichier ajouté.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha256: Option<ArtifactRef>,
+    pub content: String,
+}
+
+/// `GET /v1/campaigns/{id}/patch` : patch vérifié, à appliquer par l'utilisateur. Disponible
+/// seulement si la requalification l'a jugé `improves`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PatchExport {
+    pub campaign_id: CampaignId,
+    pub base_campaign: CampaignId,
+    pub commit_sha: CommitSha,
+    pub outcome: PatchOutcome,
+    pub files: Vec<ExportedFile>,
 }
 
 /// `POST /v1/campaigns/{id}/approve` : approuve exactement le plan présenté.

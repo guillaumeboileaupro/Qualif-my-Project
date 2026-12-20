@@ -177,6 +177,17 @@
         "network": {
           "$ref": "#/$defs/NetworkPolicy"
         },
+        "patch": {
+          "description": "Requalification d'un patch candidat.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlannedPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resources": {
           "$ref": "#/$defs/ResourceBudget"
         },
@@ -438,6 +449,30 @@
         }
       ]
     },
+    "PatchedFile": {
+      "description": "Fichier d'un patch candidat : remplacé ou ajouté sur la copie jetable.",
+      "type": "object",
+      "properties": {
+        "base_sha256": {
+          "description": "Empreinte du fichier d'origine dans l'instantané ; absente pour un fichier ajouté.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
     "Permission": {
       "description": "Permission dont l'élargissement exige une nouvelle approbation.",
       "oneOf": [
@@ -462,6 +497,11 @@
           "description": "Tests complémentaires nouveaux ou modifiés : plus de code exécuté.",
           "type": "string",
           "const": "supplements"
+        },
+        {
+          "description": "Patch candidat nouveau ou modifié.",
+          "type": "string",
+          "const": "patch"
         }
       ]
     },
@@ -555,6 +595,36 @@
       "required": [
         "language",
         "reference"
+      ]
+    },
+    "PlannedPatch": {
+      "description": "Patch candidat d'une campagne de requalification (F10, T12) : appliqué à la copie jetable\navant chaque étape, jamais au dépôt.",
+      "type": "object",
+      "properties": {
+        "base_campaign": {
+          "description": "Campagne terminée dont le résultat sert de référence (avant).",
+          "type": "string",
+          "format": "uuid"
+        },
+        "files": {
+          "description": "Triés par chemin.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PatchedFile"
+          },
+          "maxItems": 20,
+          "minItems": 1
+        },
+        "overlay": {
+          "description": "Empreinte SHA-256 du patch (artefact de la campagne).",
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base_campaign",
+        "overlay",
+        "files"
       ]
     },
     "PlannedStatus": {

@@ -27,7 +27,7 @@ use qmp_contracts::{
     },
     observation::{NotRunReason, Observation},
     plan::{CampaignPlan, ComponentRoot, PlannedStatus, ResourceBudget, Tool},
-    result::BudgetUse,
+    result::{BudgetUse, Limit},
 };
 use qmp_domain::{Axis, CampaignState, CommitSha, DocumentKind, ImageDigest};
 use qmp_storage::{StepDecision, StepStatus, Storage, StorageError};
@@ -37,7 +37,7 @@ use sha2::{Digest, Sha256};
 use qmp_ai::Advisors;
 
 use crate::{
-    advice,
+    advice, patches,
     requirements::{Specification, extract},
     verdict::{Assessment, Attempt, Runs, ToolRuns, assess, is_test_tool},
 };
@@ -280,6 +280,8 @@ struct Session<'a, H> {
     pulled: BTreeSet<String>,
     /// Préparations faites, par composant et étape.
     prepared: BTreeMap<(ComponentRoot, &'static str), Option<(StepRecord, ArtifactRef)>>,
+    /// Patch candidat d'une requalification, posé avant chaque étape.
+    patch: Vec<OverlayFile>,
 }
 
 impl<H: Host> Session<'_, H> {
@@ -343,6 +345,7 @@ impl<H: Host> Session<'_, H> {
             step: step.clone(),
             limits,
             overlay,
+            patch: self.patch.clone(),
         };
         let timeout = Duration::from_secs(u64::from(limits.timeout_seconds)) + CALL_MARGIN;
         Ok(Some(match self.call(run, timeout).await? {
@@ -583,6 +586,12 @@ async fn drive<H: Host, A: Advisors>(
         .project(record.project_id)
         .await?
         .ok_or_else(|| StorageError::NotFound("projet".to_owned()))?;
+    // Patch relu depuis son artefact, dont l'empreinte est vérifiée à la lecture.
+    let patch: Vec<OverlayFile> = match &stored.plan.patch {
+        None => Vec::new(),
+        Some(p) => serde_json::from_slice(&storage.artifacts().read(&p.overlay)?)
+            .map_err(|e| Halt::Error(ExecutionError::Invalid(e.to_string())))?,
+    };
     let mut session = Session {
         storage,
         host,
@@ -596,6 +605,7 @@ async fn drive<H: Host, A: Advisors>(
         exhausted: false,
         pulled: BTreeSet::new(),
         prepared: BTreeMap::new(),
+        patch,
     };
     let (runs, supplements) = session.run_all().await?;
     let requirements = extract(&specifications(storage, record.version).await?);
@@ -612,6 +622,16 @@ async fn drive<H: Host, A: Advisors>(
             exhausted: session.exhausted,
         },
     });
+    // Requalification : comparaison avec le résultat de la campagne d'origine.
+    if let Some(patch) = &session.plan.patch {
+        result.limits.push(Limit::PatchedCopy);
+        match storage.campaign_result(patch.base_campaign).await? {
+            Some(before) => {
+                result.comparison = Some(patches::compare(patch.base_campaign, &before, &result));
+            }
+            None => result.limits.push(Limit::BaseResultUnavailable),
+        }
+    }
     // Avis IA consultatifs, à part : les statuts déterministes sont déjà fixés.
     let outcome = advice::review(
         storage,

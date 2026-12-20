@@ -202,6 +202,7 @@ fn result(id: CampaignId, controls: Vec<ControlResult>) -> CampaignResult {
             exhausted: false,
         },
         ai: None,
+        comparison: None,
     }
 }
 

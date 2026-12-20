@@ -7,6 +7,7 @@
 
 pub mod advice;
 pub mod execution;
+pub mod patches;
 pub mod requirements;
 pub mod supplements;
 pub mod verdict;
@@ -149,6 +150,7 @@ pub fn build_plan(
             providers: ai.providers.clone(),
         },
         supplements: Vec::new(),
+        patch: None,
     })
 }
 

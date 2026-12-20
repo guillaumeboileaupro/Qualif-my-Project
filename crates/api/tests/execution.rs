@@ -419,6 +419,110 @@ async fn submitted_tests_run_on_the_copy_and_are_judged_apart() {
     assert_eq!(containers(&id), "");
 }
 
+/// Approuve la campagne présentée et attend son résultat.
+async fn completed(env: &Env, campaign: &Value) -> (String, Value) {
+    let id = campaign["id"].as_str().unwrap_or_default().to_owned();
+    let (status, body) = post(
+        &env.app,
+        &format!("/v1/campaigns/{id}/approve"),
+        &json!({"plan_sha256": campaign["planning"]["sha256"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        settled(env, &id, Duration::from_mins(15)).await,
+        "completed"
+    );
+    let (status, result) = get(&env.app, &format!("/v1/campaigns/{id}/results")).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_valid("campaign-result", &result);
+    (id, result)
+}
+
+#[tokio::test]
+async fn a_candidate_patch_is_requalified_compared_and_exported_only_if_it_improves() {
+    let Some(env) = docker_env().await else {
+        return;
+    };
+    let (_, campaign, batch) = with_batch(&env).await;
+    let (base, _) = completed(&env, &campaign).await;
+    let uri = format!("/v1/campaigns/{base}/requalifications");
+    let submit = |path: &str, content: &str| {
+        let body = json!({"files": [{"path": path, "content": content}]});
+        let (app, uri) = (env.app.clone(), uri.clone());
+        async move { post(&app, &uri, &body).await }
+    };
+    // Jamais un test, existant ou du lot ; jamais un contenu inchangé.
+    let original = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a + b\n";
+    for (path, content) in [
+        ("tests/test_calc.py", "def test_x(): pass\n"),
+        ("tests/test_extra.py", "def test_x(): pass\n"),
+        ("calc.py", original),
+    ] {
+        let (status, body) = submit(path, content).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path} {body}");
+        assert_eq!(body["fields"], json!(["/files"]), "{body}");
+    }
+    // F02 corrigée, F03 toujours absente : amélioration.
+    let fix = original.replace(
+        "sub(a, b):\n    return a + b",
+        "sub(a, b):\n    return a - b",
+    );
+    let (status, candidate) = submit("calc.py", &fix).await;
+    assert_eq!(status, StatusCode::CREATED, "{candidate}");
+    assert_valid("campaign", &candidate);
+    assert_eq!(candidate["state"], "awaiting_approval");
+    let plan = &candidate["planning"]["plan"];
+    assert_eq!(plan["patch"]["base_campaign"], json!(base));
+    assert_eq!(plan["supplements"], json!([batch]));
+    let export = |id: &str| format!("/v1/campaigns/{id}/patch");
+    let pending = candidate["id"].as_str().unwrap_or_default();
+    let (status, _) = get(&env.app, &export(pending)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (id, result) = completed(&env, &candidate).await;
+    let comparison = &result["comparison"];
+    assert_eq!(comparison["outcome"], "improves", "{comparison}");
+    assert_eq!(
+        comparison["requirements"],
+        json!([{"id": "F02", "before": "non_conforme", "after": "conforme"}])
+    );
+    assert_eq!(comparison["fixed"].as_array().map(Vec::len), Some(1));
+    assert!(comparison["fixed"].to_string().contains("test_f02_sub"));
+    assert_eq!(comparison["regressions"], json!([]));
+    assert!(result["limits"].to_string().contains("patched_copy"));
+    let (status, patch) = get(&env.app, &export(&id)).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert_valid("patch-export", &patch);
+    assert_eq!(patch["files"][0]["content"], json!(fix));
+    assert_eq!(
+        patch["files"][0]["base_sha256"],
+        plan["patch"]["files"][0]["base_sha256"]
+    );
+    // Une requalification ne se requalifie pas ; une campagne sans patch n'exporte rien.
+    let (status, _) = post(
+        &env.app,
+        &format!("/v1/campaigns/{id}/requalifications"),
+        &json!({"files": [{"path": "calc.py", "content": "x = 1\n"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = get(&env.app, &export(&base)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Contournement : la configuration écarte le test en échec. Refusé, jamais exporté.
+    let project = "[project]\nname = \"calc\"\nversion = \"0.1.0\"\n\n\
+                   [tool.pytest.ini_options]\naddopts = \"-k 'not f02'\"\n";
+    let (status, candidate) = submit("pyproject.toml", project).await;
+    assert_eq!(status, StatusCode::CREATED, "{candidate}");
+    let (id, result) = completed(&env, &candidate).await;
+    assert_eq!(result["comparison"]["outcome"], "weakens", "{result}");
+    let (status, _) = get(&env.app, &export(&id)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // Le dépôt n'a jamais changé.
+    let calc = std::fs::read_to_string(env.repo.join("calc.py")).unwrap_or_default();
+    assert_eq!(calc, original);
+    assert_eq!(containers(&id), "");
+}
+
 #[tokio::test]
 async fn cancelling_stops_the_running_container() {
     let Some(env) = docker_env().await else {

@@ -1008,6 +1008,7 @@ fn result_of(campaign: CampaignId) -> CampaignResult {
             exhausted: false,
         },
         ai: None,
+        comparison: None,
     }
 }
 

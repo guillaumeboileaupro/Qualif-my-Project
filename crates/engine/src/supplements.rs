@@ -122,7 +122,12 @@ pub fn validate(
             .any(|(i, _)| existing.contains(&path[..i]));
         let prefix = format!("{path}/");
         let is_dir = existing.iter().any(|e| e.starts_with(&prefix));
-        if existing.contains(path) || parent_is_file || is_dir {
+        // Ni un fichier du patch d'une requalification, ni sous lui, ni au-dessus.
+        let patched = plan.patch.iter().flat_map(|p| &p.files).any(|f| {
+            let f = f.path.as_str();
+            f == path || f.starts_with(&prefix) || path.starts_with(&format!("{f}/"))
+        });
+        if existing.contains(path) || parent_is_file || is_dir || patched {
             return Err(SupplementError::Exists(path.to_owned()));
         }
     }
@@ -172,9 +177,10 @@ pub fn with_supplement(
 }
 
 /// Révision du plan : les lots du plan précédent sont conservés tant que leur contrôle
-/// fonctionnel reste prévu.
+/// fonctionnel reste prévu ; le patch d'une requalification est toujours conservé.
 #[must_use]
 pub fn carry_over(previous: &CampaignPlan, mut revised: CampaignPlan) -> CampaignPlan {
+    revised.patch.clone_from(&previous.patch);
     revised.supplements = previous
         .supplements
         .iter()
