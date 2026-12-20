@@ -3,7 +3,7 @@
 //! est rejouée avec un numéro de tentative incrémenté.
 
 use qmp_contracts::{
-    api::CampaignId,
+    api::{CampaignId, CampaignStep, CampaignSteps, StepState},
     gateway::{ArtifactRef, StepId},
 };
 use qmp_domain::CampaignState;
@@ -217,6 +217,65 @@ impl Storage {
             Ok((status, attempt))
         })
         .transpose()
+    }
+
+    /// Étapes déjà vues d'une campagne et leurs preuves, de la plus ancienne à la plus récente.
+    ///
+    /// # Errors
+    /// Erreur de base de données ou donnée persistée invalide.
+    pub async fn campaign_steps(
+        &self,
+        campaign: CampaignId,
+    ) -> Result<CampaignSteps, StorageError> {
+        let id = campaign.0.to_string();
+        // Étapes et preuves lues dans le même état de la base.
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT step, status, attempt, updated_at FROM checkpoints
+             WHERE campaign_id = ? ORDER BY rowid",
+        )
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut steps = Vec::with_capacity(rows.len());
+        for row in rows {
+            let step = StepId::try_from(row.try_get::<String, _>(0)?)
+                .map_err(|e| StorageError::Corrupted(e.to_string()))?;
+            let attempt: i64 = row.try_get(2)?;
+            steps.push(CampaignStep {
+                state: match StepStatus::parse(row.try_get::<&str, _>(1)?)? {
+                    StepStatus::Started => StepState::Started,
+                    StepStatus::Completed => StepState::Completed,
+                },
+                attempt: u32::try_from(attempt)
+                    .map_err(|_| StorageError::Corrupted("tentative".to_owned()))?,
+                updated_at: row.try_get(3)?,
+                evidence: load_evidence(&mut tx, &id, &step).await?,
+                step,
+            });
+        }
+        Ok(CampaignSteps { steps })
+    }
+
+    /// Contenu d'un artefact, vérifié, si la campagne le possède ou s'en sert de preuve ; `None`
+    /// sinon.
+    ///
+    /// # Errors
+    /// Artefact absent ou corrompu, erreur de base de données.
+    pub async fn campaign_artifact(
+        &self,
+        campaign: CampaignId,
+        digest: &ArtifactRef,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        let linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM artifact_owners WHERE campaign_id = ?1 AND sha256 = ?2)
+                 OR EXISTS (SELECT 1 FROM checkpoint_evidence WHERE campaign_id = ?1 AND sha256 = ?2)",
+        )
+        .bind(campaign.0.to_string())
+        .bind(digest.as_str())
+        .fetch_one(&self.pool)
+        .await?;
+        linked.then(|| self.artifacts().read(digest)).transpose()
     }
 
     /// Étapes commencées et non terminées : à rejouer à la reprise.

@@ -3,6 +3,7 @@
 
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 
+use axum::http::HeaderValue;
 use clap::Parser;
 use qmp_ai::ollama::Ollama;
 use qmp_api::{ApiConfig, ApiToken, router};
@@ -76,21 +77,32 @@ async fn serve(args: Args) -> Result<(), String> {
             paused.len()
         );
     }
+    let listener = tokio::net::TcpListener::bind(args.listen)
+        .await
+        .map_err(|e| format!("{} : {e}", args.listen))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    // Le dashboard, servi par ce même serveur, est la seule origine navigateur admise.
+    let allowed_origins = [
+        format!("http://{addr}"),
+        format!("http://localhost:{}", addr.port()),
+    ]
+    .iter()
+    .map(|o| HeaderValue::from_str(o).map_err(|e| e.to_string()))
+    .collect::<Result<_, _>>()?;
     let app = router(
         ApiConfig {
             token,
-            allowed_origins: Vec::new(),
+            allowed_origins,
             gateway_socket: args.gateway_socket,
             ollama,
         },
         Arc::new(storage),
     )?;
-    let listener = tokio::net::TcpListener::bind(args.listen)
-        .await
-        .map_err(|e| format!("{} : {e}", args.listen))?;
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
     println!("ecoute sur http://{addr}");
-    println!("jeton : {}", token_file.display());
+    println!(
+        "jeton a coller dans le dashboard : {}",
+        token_file.display()
+    );
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

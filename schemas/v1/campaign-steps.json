@@ -1,0 +1,86 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/campaign-steps.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CampaignSteps",
+  "description": "`GET /v1/campaigns/{id}/steps` : étapes déjà vues, de la plus ancienne à la plus récente. Le\nnombre total n'est pas connu d'avance.",
+  "type": "object",
+  "properties": {
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CampaignStep"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "steps"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "CampaignStep": {
+      "description": "Étape d'une campagne.",
+      "type": "object",
+      "properties": {
+        "attempt": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "evidence": {
+          "description": "Preuves enregistrées, lisibles par `GET /v1/campaigns/{id}/artifacts/{sha256}`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          }
+        },
+        "state": {
+          "$ref": "#/$defs/StepState"
+        },
+        "step": {
+          "$ref": "#/$defs/StepId"
+        },
+        "updated_at": {
+          "description": "Secondes depuis l'époque Unix.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "state",
+        "attempt",
+        "updated_at",
+        "evidence"
+      ]
+    },
+    "StepId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "StepState": {
+      "description": "Avancement d'une étape enregistrée.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "completed"
+          ]
+        },
+        {
+          "description": "Commencée : en cours, ou interrompue et à rejouer à la reprise.",
+          "type": "string",
+          "const": "started"
+        }
+      ]
+    }
+  }
+}

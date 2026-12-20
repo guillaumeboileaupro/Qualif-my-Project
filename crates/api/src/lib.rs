@@ -6,6 +6,7 @@
 //! Export et suppression de campagne répondent `501 not_implemented` jusqu'à T14.
 
 mod campaigns;
+mod dashboard;
 mod error;
 mod execution;
 mod projects;
@@ -123,6 +124,11 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
         .route("/v1/campaigns/{id}/resume", post(campaigns::resume))
         .route("/v1/campaigns/{id}/cancel", post(campaigns::cancel))
         .route("/v1/campaigns/{id}/results", get(campaigns::results))
+        .route("/v1/campaigns/{id}/steps", get(campaigns::steps))
+        .route(
+            "/v1/campaigns/{id}/artifacts/{sha256}",
+            get(campaigns::artifact),
+        )
         .route("/v1/campaigns/{id}/export", get(campaign_op))
         .fallback(|| async {
             Failure::new(
@@ -136,6 +142,7 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
 
     Ok(Router::new()
         .route("/v1/health", get(health))
+        .merge(dashboard::routes())
         .merge(protected)
         .layer(middleware::from_fn_with_state(state, check_origin))
         .layer(DefaultBodyLimit::max(MAX_API_BODY_BYTES)))

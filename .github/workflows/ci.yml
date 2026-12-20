@@ -45,6 +45,8 @@ jobs:
         env:
           # Sans Docker ou sans l'image, les tests d'isolation échouent au lieu d'être ignorés.
           QMP_REQUIRE_DOCKER: "1"
+          # Même règle pour le parcours du dashboard : Chrome et Node sont fournis par l'image.
+          QMP_REQUIRE_BROWSER: "1"
         run: cargo test --workspace --locked
       - name: Schémas publiés à jour
         run: cargo run --locked -q -p qmp-cli -- schema check

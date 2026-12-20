@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qualif-my-Project</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/ui/style.css">
+<script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main" id="skip">Aller au contenu</a>
+<header class="bar">
+  <span class="brand"><img src="/favicon.svg" alt="" width="32" height="32">Qualif-my-<b>Project</b></span>
+  <nav id="nav" aria-label="Commandes" hidden>
+    <a href="#/campagnes">qmp campaigns</a>
+    <a href="#/projets">qmp projects</a>
+    <button type="button" id="logout">exit</button>
+  </nav>
+</header>
+<p id="message" role="status" aria-live="polite"></p>
+<main id="main" tabindex="-1"><noscript>Le dashboard a besoin de JavaScript. La CLI <code>qmp</code> offre les mêmes opérations.</noscript></main>
+</body>
+</html>

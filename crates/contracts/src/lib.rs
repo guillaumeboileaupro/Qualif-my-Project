@@ -56,6 +56,10 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::CampaignList>("campaign-list"),
         ),
         (
+            "campaign-steps",
+            schema_for::<api::CampaignSteps>("campaign-steps"),
+        ),
+        (
             "campaign-result",
             schema_for::<result::CampaignResult>("campaign-result"),
         ),
