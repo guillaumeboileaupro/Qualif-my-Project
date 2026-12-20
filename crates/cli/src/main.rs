@@ -1,24 +1,119 @@
-//! CLI Linux légère `qmp` (F12). T02 : export et vérification des schémas JSON.
-//! Les commandes enregistrer/lancer/état/reprendre/exporter arrivent avec T13.
+//! CLI Linux légère `qmp` (F12) : client de l'API locale, le même moteur que le web. Elle ne décide
+//! rien : elle envoie les demandes et affiche les réponses.
 
-use std::{fs, path::PathBuf, process::ExitCode};
+mod http;
+mod render;
+mod schemas;
 
-use clap::{Parser, Subcommand};
+use std::{net::SocketAddr, path::PathBuf, process::ExitCode, thread, time::Duration};
+
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use qmp_contracts::local;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use http::Client;
 
 #[derive(Debug, Parser)]
 #[command(name = "qmp", version, about = "Qualif-my-Project")]
 struct Cli {
+    /// Adresse de `qmp-server`.
+    #[arg(long, global = true, env = "QMP_SERVER", default_value = local::DEFAULT_ADDR)]
+    server: SocketAddr,
+    /// Fichier du jeton [défaut : `api-token` du dossier de données].
+    #[arg(long, global = true, env = "QMP_TOKEN_FILE")]
+    token_file: Option<PathBuf>,
+    /// Affiche la réponse JSON complète.
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Enregistre un dépôt et fige le commit de sa référence.
+    Register(Register),
+    /// Liste les projets.
+    Projects,
+    /// Prépare une campagne et affiche son plan ; rien ne s'exécute avant `approve`.
+    Start(Start),
+    /// Liste les campagnes.
+    Campaigns,
+    /// État et plan d'une campagne.
+    Status {
+        campaign: Uuid,
+        /// Attend que la campagne ne soit plus en cours.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Approuve exactement le plan lu et lance la campagne.
+    Approve {
+        campaign: Uuid,
+        /// Empreinte affichée avec le plan.
+        plan_sha256: String,
+    },
+    /// Reprend une campagne en pause.
+    Resume { campaign: Uuid },
+    /// Arrête une campagne en cours.
+    Cancel { campaign: Uuid },
+    /// Résultats d'une campagne terminée.
+    Results { campaign: Uuid },
     /// Contrats JSON Schema.
     Schema {
         #[command(subcommand)]
         action: SchemaAction,
     },
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("source").required(true)))]
+struct Register {
+    /// Dépôt local, sous une racine autorisée de la passerelle.
+    #[arg(long, group = "source")]
+    path: Option<PathBuf>,
+    /// Dépôt GitHub `propriétaire/nom`.
+    #[arg(long, group = "source")]
+    github: Option<String>,
+    /// Branche, étiquette ou SHA.
+    #[arg(long = "ref", default_value = "main")]
+    git_ref: String,
+}
+
+#[derive(Debug, Args)]
+struct Start {
+    project: Uuid,
+    /// SHA complet affiché par `register`.
+    commit_sha: String,
+    /// Axes, séparés par des virgules [défaut : tous].
+    #[arg(long, value_delimiter = ',')]
+    axes: Vec<Axis>,
+    /// Racine d'un composant détecté (répétable) ; demande `--axes`.
+    #[arg(long = "component", requires = "axes")]
+    components: Vec<String>,
+    /// Demande l'avis consultatif du modèle Ollama local du serveur.
+    #[arg(long)]
+    ollama: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Axis {
+    Functional,
+    Security,
+    Robustness,
+    Performance,
+}
+
+impl From<Axis> for qmp_domain::Axis {
+    fn from(value: Axis) -> Self {
+        match value {
+            Axis::Functional => Self::Functional,
+            Axis::Security => Self::Security,
+            Axis::Robustness => Self::Robustness,
+            Axis::Performance => Self::Performance,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -36,67 +131,133 @@ enum SchemaAction {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
-        Command::Schema {
-            action: SchemaAction::Export { dir },
-        } => export(&dir),
-        Command::Schema {
-            action: SchemaAction::Check { dir },
-        } => check(&dir),
-    };
-    match result {
+    match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("erreur : {message}");
+            eprintln!("erreur : {}", render::plain(&message));
             ExitCode::FAILURE
         }
     }
 }
 
-fn rendered() -> Result<Vec<(String, String)>, String> {
-    qmp_contracts::all_schemas()
-        .iter()
-        .map(|(name, schema)| {
-            qmp_contracts::render(schema)
-                .map(|text| (format!("{name}.json"), text))
-                .map_err(|e| e.to_string())
-        })
-        .collect()
+fn run(cli: Cli) -> Result<(), String> {
+    if let Command::Schema { action } = &cli.command {
+        return match action {
+            SchemaAction::Export { dir } => schemas::export(dir),
+            SchemaAction::Check { dir } => schemas::check(dir),
+        };
+    }
+    let file = cli
+        .token_file
+        .or_else(|| local::default_data_dir().map(|d| d.join(local::TOKEN_FILE)))
+        .ok_or("fichier du jeton inconnu : preciser --token-file")?;
+    let token = local::read_token(&file).map_err(|e| format!("{} : {e}", file.display()))?;
+    let client = Client::new(cli.server, token)?;
+    let show = Show { json: cli.json };
+    match cli.command {
+        Command::Schema { .. } => Ok(()),
+        Command::Register(r) => register(&client, &show, r),
+        Command::Projects => show.print(client.get("/v1/projects")?, render::projects),
+        Command::Start(s) => {
+            show.print(client.post("/v1/campaigns", &start(&s))?, render::campaign)
+        }
+        Command::Campaigns => show.print(client.get("/v1/campaigns")?, render::campaigns),
+        Command::Status { campaign, wait } => {
+            let path = format!("/v1/campaigns/{campaign}");
+            let mut value = client.get(&path)?;
+            while wait && value["state"] == "running" {
+                thread::sleep(Duration::from_secs(2));
+                value = client.get(&path)?;
+            }
+            show.print(value, render::campaign)
+        }
+        Command::Approve {
+            campaign,
+            plan_sha256,
+        } => {
+            let body = json!({"plan_sha256": plan_sha256});
+            act(&client, &show, campaign, "approve", &body)
+        }
+        Command::Resume { campaign } => act(&client, &show, campaign, "resume", &json!({})),
+        Command::Cancel { campaign } => act(&client, &show, campaign, "cancel", &json!({})),
+        Command::Results { campaign } => show.print(
+            client.get(&format!("/v1/campaigns/{campaign}/results"))?,
+            render::result,
+        ),
+    }
 }
 
-fn export(dir: &PathBuf) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for (file, text) in rendered()? {
-        let path = dir.join(&file);
-        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        println!("ecrit {}", path.display());
-    }
-    Ok(())
+struct Show {
+    json: bool,
 }
 
-fn check(dir: &PathBuf) -> Result<(), String> {
-    let expected = rendered()?;
-    let mut stale = Vec::new();
-    for (file, text) in &expected {
-        if fs::read_to_string(dir.join(file)).ok().as_deref() != Some(text.as_str()) {
-            stale.push(file.clone());
+impl Show {
+    /// Affiche la réponse : JSON complet, ou `text` de son type publié.
+    fn print<T: DeserializeOwned>(
+        &self,
+        value: Value,
+        text: impl Fn(&T) -> String,
+    ) -> Result<(), String> {
+        if self.json {
+            println!("{}", render::json(&value));
+            return Ok(());
         }
-    }
-    let present = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for entry in present.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !expected.iter().any(|(f, _)| *f == name) {
-            stale.push(format!("{name} (orphelin)"));
-        }
-    }
-    if stale.is_empty() {
-        println!("{} schemas a jour dans {}", expected.len(), dir.display());
+        let typed = serde_json::from_value(value)
+            .map_err(|_| "reponse inattendue : versions de qmp et qmp-server differentes ?")?;
+        print!("{}", text(&typed));
         Ok(())
-    } else {
-        Err(format!(
-            "schemas obsoletes : {} ; lancer `qmp schema export`",
-            stale.join(", ")
-        ))
     }
+}
+
+/// Action sur une campagne ; n'affiche que le nouvel état.
+fn act(
+    client: &Client,
+    show: &Show,
+    campaign: Uuid,
+    action: &str,
+    body: &Value,
+) -> Result<(), String> {
+    let value = client.post(&format!("/v1/campaigns/{campaign}/{action}"), body)?;
+    show.print(value, |c: &qmp_contracts::api::Campaign| {
+        format!("campagne {campaign} : {}\n", c.state.as_str())
+    })
+}
+
+fn register(client: &Client, show: &Show, r: Register) -> Result<(), String> {
+    let source = match (r.path, r.github) {
+        (Some(path), _) => {
+            let path = path
+                .canonicalize()
+                .map_err(|e| format!("{} : {e}", path.display()))?;
+            let path = path.to_str().ok_or("chemin non UTF-8")?;
+            json!({"kind": "local", "path": path})
+        }
+        (None, repo) => json!({"kind": "github", "repo": repo}),
+    };
+    let body = json!({"source": source, "git_ref": r.git_ref});
+    let value = client.post("/v1/projects", &body)?;
+    show.print(value, |p: &qmp_contracts::api::Project| {
+        let (id, sha) = (p.id.0, p.commit_sha.as_str());
+        format!("projet {id}\ncommit {sha}\nensuite : qmp start {id} {sha}\n")
+    })
+}
+
+fn start(s: &Start) -> Value {
+    let scope = if s.axes.is_empty() {
+        json!({"mode": "automatic"})
+    } else {
+        let axes: Vec<qmp_domain::Axis> = s.axes.iter().map(|a| (*a).into()).collect();
+        let mut scope = json!({"mode": "custom", "axes": axes});
+        if !s.components.is_empty() {
+            scope["components"] = json!(s.components);
+        }
+        scope
+    };
+    let providers: &[&str] = if s.ollama { &["ollama"] } else { &[] };
+    json!({
+        "project_id": s.project,
+        "commit_sha": s.commit_sha,
+        "scope": scope,
+        "ai": {"providers": providers},
+    })
 }

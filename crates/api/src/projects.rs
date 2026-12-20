@@ -17,8 +17,8 @@ use axum::{
 };
 use qmp_contracts::{
     api::{
-        DocumentReceipt, ErrorCode, Project, ProjectId, ProjectSource, RegisterProjectRequest,
-        SubmitDocumentsRequest, SubmitDocumentsResponse,
+        DocumentReceipt, ErrorCode, Project, ProjectId, ProjectList, ProjectSource,
+        RegisterProjectRequest, SubmitDocumentsRequest, SubmitDocumentsResponse,
     },
     gateway::{
         GatewayErrorCode, GatewayOperation, GatewayOutcome, GatewayResult, SnapshotManifest,
@@ -170,6 +170,11 @@ pub(crate) async fn ensure_snapshot(
         .map_err(|e| storage_failure(&e))?;
     let manifest = serde_json::from_slice(&bytes).map_err(|_| internal())?;
     Ok((version, manifest))
+}
+
+pub async fn list(State(state): State<Arc<AppState>>) -> Result<Json<ProjectList>, Failure> {
+    let list = state.storage.projects().await;
+    list.map(Json).map_err(|e| storage_failure(&e))
 }
 
 pub async fn register_project(

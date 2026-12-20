@@ -1,0 +1,143 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/campaign-list.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CampaignList",
+  "description": "`GET /v1/campaigns` : de la plus récente à la plus ancienne.",
+  "type": "object",
+  "properties": {
+    "campaigns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CampaignSummary"
+      },
+      "maxItems": 200
+    },
+    "truncated": {
+      "description": "Des éléments plus anciens ne sont pas listés.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "campaigns",
+    "truncated"
+  ],
+  "$defs": {
+    "CampaignState": {
+      "description": "État d'une campagne, conforme au diagramme d'états d'ARCHITECTURE.md.",
+      "type": "string",
+      "enum": [
+        "prepared",
+        "awaiting_approval",
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled",
+        "exported",
+        "purged"
+      ]
+    },
+    "CampaignSummary": {
+      "description": "Campagne d'une liste, sans son plan.",
+      "type": "object",
+      "properties": {
+        "commit_sha": {
+          "$ref": "#/$defs/CommitSha"
+        },
+        "created_at": {
+          "description": "Secondes depuis l'époque Unix.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "$ref": "#/$defs/ProjectSource"
+        },
+        "state": {
+          "$ref": "#/$defs/CampaignState"
+        },
+        "updated_at": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "project_id",
+        "source",
+        "commit_sha",
+        "state",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "LocalRepoPath": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 2,
+      "pattern": "^(/(?!\\.{1,2}(/|$))[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
+    },
+    "ProjectSource": {
+      "description": "Origine du dépôt à qualifier (F01).",
+      "oneOf": [
+        {
+          "description": "Dépôt GitHub `owner/repo`, résolu par la passerelle hôte avec les identifiants de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "github"
+            },
+            "repo": {
+              "$ref": "#/$defs/RepoSlug"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "repo"
+          ]
+        },
+        {
+          "description": "Dépôt local. Le chemin est vérifié par la passerelle contre les racines autorisées de l'hôte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "local"
+            },
+            "path": {
+              "$ref": "#/$defs/LocalRepoPath"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        }
+      ]
+    },
+    "RepoSlug": {
+      "type": "string",
+      "maxLength": 140,
+      "minLength": 3,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    }
+  }
+}

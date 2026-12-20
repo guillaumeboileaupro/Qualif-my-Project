@@ -40,5 +40,22 @@ Les étapes conteneurisées n'utilisent que les images épinglées par digest : 
 
 La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
 
+## Utilisation locale (en développement)
+Linux, Git et Docker. Trois terminaux, ou les deux premiers en arrière-plan :
+
+```sh
+D=~/.local/share/qualif-my-project
+mkdir -p "$D/run" && chmod 700 "$D" "$D/run"
+cargo run --release -p qmp-gateway -- --socket "$D/run/gateway.sock" --data-dir "$D/gateway" --local-root ~/depots
+cargo run --release -p qmp-api --bin qmp-server -- --gateway-socket "$D/run/gateway.sock"
+
+qmp() { cargo run -q --release -p qmp-cli -- "$@"; }
+qmp register --path ~/depots/mon-projet --ref main   # affiche la commande `start`
+qmp start <projet> <sha>                             # affiche le plan, n'exécute rien
+qmp approve <campagne> <empreinte-du-plan>
+qmp status <campagne> --wait
+qmp results <campagne>
+```
+
 ## Statut
-T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 partie 1 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. T12 partie 2 en revue : patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. L'API n'a pas encore de binaire serveur. Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. Patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. T13 partie 1 en revue : serveur local `qmp-server` et CLI `qmp` ; le dashboard suit. Suivre le plan ; aucun commit direct sur main ni push forcé.

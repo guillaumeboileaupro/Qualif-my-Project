@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod gateway;
+pub mod local;
 pub mod observation;
 pub mod plan;
 pub mod result;
@@ -46,6 +47,14 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::CreateCampaignRequest>("create-campaign-request"),
         ),
         ("campaign", schema_for::<api::Campaign>("campaign")),
+        (
+            "project-list",
+            schema_for::<api::ProjectList>("project-list"),
+        ),
+        (
+            "campaign-list",
+            schema_for::<api::CampaignList>("campaign-list"),
+        ),
         (
             "campaign-result",
             schema_for::<result::CampaignResult>("campaign-result"),

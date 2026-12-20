@@ -314,6 +314,56 @@ pub struct Campaign {
     pub planning: Option<PlanView>,
 }
 
+/// Éléments renvoyés au plus par une liste.
+pub const MAX_LISTED: usize = 200;
+
+/// Projet d'une liste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectSummary {
+    pub id: ProjectId,
+    pub source: ProjectSource,
+    /// Dernière référence enregistrée.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<GitRef>,
+    /// Secondes depuis l'époque Unix.
+    pub created_at: i64,
+}
+
+/// `GET /v1/projects` : du plus récent au plus ancien.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectList {
+    #[schemars(length(max = 200))]
+    pub projects: Vec<ProjectSummary>,
+    /// Des éléments plus anciens ne sont pas listés.
+    pub truncated: bool,
+}
+
+/// Campagne d'une liste, sans son plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignSummary {
+    pub id: CampaignId,
+    pub project_id: ProjectId,
+    pub source: ProjectSource,
+    pub commit_sha: CommitSha,
+    pub state: CampaignState,
+    /// Secondes depuis l'époque Unix.
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// `GET /v1/campaigns` : de la plus récente à la plus ancienne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignList {
+    #[schemars(length(max = 200))]
+    pub campaigns: Vec<CampaignSummary>,
+    /// Des éléments plus anciens ne sont pas listés.
+    pub truncated: bool,
+}
+
 /// Sort d'un document reçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

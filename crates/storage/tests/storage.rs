@@ -1158,3 +1158,29 @@ async fn ai_cache_entries_are_shared_verified_and_purged_with_their_campaign() {
     assert_eq!(storage.ai_cached(&key).await.ok(), Some(None));
     assert!(!object_path(dir.path(), &record).exists());
 }
+
+#[tokio::test]
+async fn lists_are_recent_first_and_bounded() {
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let storage = open(dir.path()).await;
+    let empty = storage.campaigns().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(empty.campaigns.is_empty() && !empty.truncated);
+    let mut ids = Vec::new();
+    for _ in 0..qmp_contracts::api::MAX_LISTED {
+        ids.push(running_campaign(&storage).await);
+    }
+    let full = storage.campaigns().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(!full.truncated);
+    ids.push(running_campaign(&storage).await);
+    let list = storage.campaigns().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(list.truncated);
+    let listed: Vec<CampaignId> = list.campaigns.iter().map(|c| c.id).collect();
+    let expected: Vec<CampaignId> = ids.iter().rev().copied().take(200).collect();
+    assert_eq!(listed, expected);
+    assert_eq!(list.campaigns[0].state, CampaignState::Running);
+    let projects = storage.projects().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(projects.truncated);
+    assert_eq!(projects.projects.len(), 200);
+    assert_eq!(projects.projects[0].id, list.campaigns[0].project_id);
+    assert_eq!(projects.projects[0].source, list.campaigns[0].source);
+}

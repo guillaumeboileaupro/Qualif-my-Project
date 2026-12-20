@@ -24,7 +24,7 @@ use axum::{
 };
 use qmp_contracts::{
     api::{
-        AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignScope,
+        AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignList, CampaignScope,
         CreateCampaignRequest, ErrorCode, ExportedFile, PatchExport, PlanView, ProjectId,
         RequalifyRequest, RevisePlanRequest, SupplementRequest,
     },
@@ -210,6 +210,11 @@ pub async fn create(
         .await
         .map_err(campaign_failure)?;
     Ok((StatusCode::CREATED, Json(current(&state, id).await?)).into_response())
+}
+
+pub async fn list(State(state): State<Arc<AppState>>) -> Result<Json<CampaignList>, Failure> {
+    let list = state.storage.campaigns().await;
+    list.map(Json).map_err(campaign_failure)
 }
 
 pub async fn get(
