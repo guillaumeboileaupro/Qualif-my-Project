@@ -222,8 +222,13 @@ try {
   console.error(error, problems);
   code = 1;
 } finally {
-  browser.kill();
+  // Fermeture demandée au navigateur, pour qu'il arrête aussi ses processus auxiliaires ; ceux-ci
+  // peuvent écrire encore un instant dans le profil, d'où les nouvelles tentatives.
+  sessionId = undefined;
+  send("Browser.close").catch(() => {});
+  const forced = setTimeout(() => browser.kill("SIGKILL"), 10_000);
   await exited;
-  rmSync(profile, { recursive: true, force: true });
+  clearTimeout(forced);
+  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 process.exit(code);
