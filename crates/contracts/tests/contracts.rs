@@ -56,6 +56,8 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
         "revise-plan-request" => serde_json::from_value::<api::RevisePlanRequest>(v).is_ok(),
         "supplement-request" => serde_json::from_value::<api::SupplementRequest>(v).is_ok(),
         "requalify-request" => serde_json::from_value::<api::RequalifyRequest>(v).is_ok(),
+        "project-list" => serde_json::from_value::<api::ProjectList>(v).is_ok(),
+        "campaign-list" => serde_json::from_value::<api::CampaignList>(v).is_ok(),
         "patch-export" => serde_json::from_value::<api::PatchExport>(v).is_ok(),
         "approve-campaign-request" => {
             serde_json::from_value::<api::ApproveCampaignRequest>(v).is_ok()

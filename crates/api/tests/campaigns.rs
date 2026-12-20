@@ -359,6 +359,31 @@ async fn a_running_campaign_can_be_cancelled_and_never_yields_results() {
 }
 
 #[tokio::test]
+async fn projects_and_campaigns_are_listed() {
+    let env = env(true).await;
+    let (_, empty) = get(&env.app, "/v1/campaigns").await;
+    assert_eq!(empty, json!({"campaigns": [], "truncated": false}));
+    let (project, sha) = mixed_project(&env).await;
+    let (_, campaign) = create(
+        &env,
+        &json!({"project_id": project, "commit_sha": sha, "scope": {"mode": "automatic"}}),
+    )
+    .await;
+    let (status, list) = get(&env.app, "/v1/campaigns").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_valid("campaign-list", &list);
+    let listed = &list["campaigns"][0];
+    for key in ["id", "project_id", "commit_sha", "state"] {
+        assert_eq!(listed[key], campaign[key], "{key}");
+    }
+    let (status, projects) = get(&env.app, "/v1/projects").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_valid("project-list", &projects);
+    assert_eq!(projects["projects"][0]["id"], json!(project));
+    assert_eq!(projects["projects"][0]["source"], listed["source"]);
+}
+
+#[tokio::test]
 async fn unknown_campaigns_are_not_found() {
     let env = env(true).await;
     let missing = json!({"id": Uuid::new_v4()});

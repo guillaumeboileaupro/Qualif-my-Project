@@ -93,12 +93,18 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
         executions: execution::Executions::default(),
     });
     let protected = Router::new()
-        .route("/v1/projects", post(projects::register_project))
+        .route(
+            "/v1/projects",
+            post(projects::register_project).get(projects::list),
+        )
         .route(
             "/v1/projects/{id}/documents",
             post(projects::submit_documents),
         )
-        .route("/v1/campaigns", post(campaigns::create))
+        .route(
+            "/v1/campaigns",
+            post(campaigns::create).get(campaigns::list),
+        )
         .route(
             "/v1/campaigns/{id}",
             get(campaigns::get).delete(campaign_op),

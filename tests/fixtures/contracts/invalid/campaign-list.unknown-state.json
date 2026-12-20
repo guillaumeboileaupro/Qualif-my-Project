@@ -1,0 +1,17 @@
+{
+  "campaigns": [
+    {
+      "id": "8a1d6a52-5c1e-4c36-8a0d-2b9d1f0e7c11",
+      "project_id": "3f0c7f9e-0d5b-4a52-9d0e-6f1f0a3c1b2d",
+      "source": {
+        "kind": "local",
+        "path": "/srv/repos/app"
+      },
+      "commit_sha": "460bbbb847ee2fdaa06fdfce7432c12e6a270383",
+      "state": "certified",
+      "created_at": 1766236800,
+      "updated_at": 1766236900
+    }
+  ],
+  "truncated": false
+}

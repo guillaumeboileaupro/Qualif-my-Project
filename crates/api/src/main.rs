@@ -1,0 +1,100 @@
+//! Binaire `qmp-server` : API locale, sur la boucle locale uniquement. Il n'a aucun privilège Git
+//! ou Docker : il parle à `qmp-gateway` par son socket Unix.
+
+use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
+
+use clap::Parser;
+use qmp_ai::ollama::Ollama;
+use qmp_api::{ApiConfig, ApiToken, router};
+use qmp_contracts::local;
+use qmp_storage::Storage;
+use uuid::Uuid;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "qmp-server",
+    version,
+    about = "API locale de Qualif-my-Project"
+)]
+struct Args {
+    /// Adresse d'écoute, sur la boucle locale.
+    #[arg(long, default_value = local::DEFAULT_ADDR)]
+    listen: SocketAddr,
+    /// Dossier de données [défaut : `~/.local/share/qualif-my-project`].
+    #[arg(long, env = "QMP_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    /// Socket Unix de `qmp-gateway`.
+    #[arg(long)]
+    gateway_socket: PathBuf,
+    /// Serveur Ollama local (analyse IA consultative, facultative).
+    #[arg(long, requires = "ollama_model")]
+    ollama: Option<SocketAddr>,
+    /// Modèle Ollama installé.
+    #[arg(long, requires = "ollama")]
+    ollama_model: Option<String>,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match serve(Args::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("qmp-server: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn serve(args: Args) -> Result<(), String> {
+    if !args.listen.ip().is_loopback() {
+        return Err("adresse d'ecoute hors de la boucle locale refusee".to_owned());
+    }
+    let ollama = match (args.ollama, &args.ollama_model) {
+        (Some(addr), Some(model)) => Some(Ollama::new(addr, model)?),
+        _ => None,
+    };
+    let data = args
+        .data_dir
+        .or_else(local::default_data_dir)
+        .ok_or("dossier de donnees inconnu : preciser --data-dir")?;
+    let storage = Storage::open(&data).await.map_err(|e| e.to_string())?;
+    let token_file = data.join(local::TOKEN_FILE);
+    // Deux UUID v4 : 244 bits du générateur aléatoire du système.
+    let fresh = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let token = local::create_token(&token_file, &fresh)
+        .and_then(|()| local::read_token(&token_file))
+        .map_err(|e| format!("{} : {e}", token_file.display()))?;
+    let token = ApiToken::new(&token)?;
+    // Le dossier est verrouillé : aucune autre instance n'exécute ces campagnes.
+    let paused = storage
+        .pause_interrupted()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !paused.is_empty() {
+        eprintln!(
+            "qmp-server: {} campagne(s) interrompue(s) mise(s) en pause",
+            paused.len()
+        );
+    }
+    let app = router(
+        ApiConfig {
+            token,
+            allowed_origins: Vec::new(),
+            gateway_socket: args.gateway_socket,
+            ollama,
+        },
+        Arc::new(storage),
+    )?;
+    let listener = tokio::net::TcpListener::bind(args.listen)
+        .await
+        .map_err(|e| format!("{} : {e}", args.listen))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    println!("ecoute sur http://{addr}");
+    println!("jeton : {}", token_file.display());
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .map_err(|e| e.to_string())
+}

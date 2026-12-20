@@ -16,11 +16,13 @@ pub mod client;
 pub mod git;
 mod overlay;
 mod process;
+mod runs;
 pub mod server;
 
 use std::{
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
+    time::Duration,
 };
 
 use qmp_contracts::{
@@ -47,7 +49,11 @@ pub struct Gateway {
     deps_dir: PathBuf,
     /// Fichiers complémentaires, le temps d'une étape.
     overlays_dir: PathBuf,
+    runs: runs::Runs,
 }
+
+/// Attente de la fin d'une étape orpheline de la même campagne.
+const ORPHAN_WAIT: Duration = Duration::from_mins(1);
 
 impl Gateway {
     /// Passerelle Git seule : les opérations de conteneur répondent `runner_unavailable`.
@@ -61,6 +67,7 @@ impl Gateway {
             steps: StepRegistry::default(),
             deps_dir,
             overlays_dir,
+            runs: runs::Runs::default(),
         }
     }
 
@@ -224,6 +231,11 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
             } else {
                 Some(overlay::write(&gateway.overlays_dir, &added)?)
             };
+            // Tenue jusqu'à la fin de l'étape, publication de l'archive comprise.
+            let _claim = gateway.runs.claim(*campaign_id, ORPHAN_WAIT, || {
+                runner.kill_campaign(*campaign_id)?;
+                Ok(())
+            })?;
             let deps_archive = match step.deps {
                 Deps::None => None,
                 Deps::Produce | Deps::Consume => {

@@ -11,6 +11,7 @@ mod artifacts;
 mod campaigns;
 mod checkpoints;
 mod error;
+mod lists;
 mod plans;
 mod projects;
 mod purge;
