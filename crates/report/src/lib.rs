@@ -137,10 +137,18 @@ impl Files {
     }
 
     fn overlay(&mut self, folder: &str, files: &[OverlayFile]) {
-        for f in files {
+        for (i, f) in files.iter().enumerate() {
             let content = redact(&f.content);
-            let redacted = content != f.content;
-            let path = format!("{folder}/{}", String::from(f.path.clone()));
+            let original = String::from(f.path.clone());
+            // Un chemin aussi peut porter un secret. Il est remplacé par son rang, dans un dossier à
+            // part : ni secret, ni collision avec un autre fichier.
+            let safe = redact(&original) == original;
+            let path = if safe {
+                format!("{folder}/{original}")
+            } else {
+                format!("{folder}-chemins-expurges/{}", i + 1)
+            };
+            let redacted = !safe || content != f.content;
             self.add(path, content.into_bytes(), redacted);
         }
     }

@@ -188,6 +188,41 @@ fn every_recognised_secret_is_removed_and_reported() {
 }
 
 #[test]
+fn a_secret_in_a_file_name_is_removed_too() {
+    let named = |name: String| -> OverlayFile {
+        typed(json!({"path": format!("tests/{name}/test_x.py"), "content": "x = 1\n"}))
+    };
+    let mut input = input();
+    // Deux chemins distincts, identiques une fois expurgés, et un chemin ordinaire.
+    input.tests = vec![vec![
+        named(token("AAA")),
+        named("ordinaire".to_owned()),
+        named(token("BBB")),
+    ]];
+    input.patch = vec![named(token("CCC"))];
+    let archive = build(&input).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!String::from_utf8_lossy(&archive.bytes).contains("ghp_"));
+    let verified = verify(&archive.bytes).unwrap_or_else(|e| panic!("{e}"));
+    let files: Vec<(String, bool)> = verified
+        .manifest
+        .files
+        .into_iter()
+        .map(|f| (f.path.into(), f.redacted))
+        .collect();
+    for (path, redacted) in [
+        ("tests/1-chemins-expurges/1", true),
+        ("tests/1/tests/ordinaire/test_x.py", false),
+        ("tests/1-chemins-expurges/3", true),
+        ("patch-chemins-expurges/1", true),
+    ] {
+        assert!(
+            files.contains(&(path.to_owned(), redacted)),
+            "{path} : {files:?}"
+        );
+    }
+}
+
+#[test]
 fn untrusted_text_stays_text_in_the_offline_report() {
     let archive = archive();
     let (dir, _) = extracted(&archive);
