@@ -28,7 +28,7 @@ use qmp_storage::PurgeOptions;
 use crate::{
     AppState, Failure,
     campaigns::{campaign_failure, campaign_id, current, invalid_state, uninterrupted},
-    projects::{internal, storage_failure},
+    projects::{internal, internal_from, storage_failure},
     validation,
 };
 
@@ -49,7 +49,7 @@ pub async fn public_key(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<PublicSigningKey>, Failure> {
     let signer = tokio::task::spawn_blocking(move || signer(&state)).await;
-    let key = signer.map_err(|_| internal())??.public_key();
+    let key = signer.map_err(|e| internal_from(&e))??.public_key();
     Ok(Json(PublicSigningKey {
         public_key_pem: key.to_pem().map_err(|_| internal())?,
         sha256: ArtifactRef::try_from(key.fingerprint()).map_err(|_| internal())?,
@@ -121,10 +121,10 @@ async fn archive(state: &Arc<AppState>, id: CampaignId) -> Result<Archive, Failu
                 ErrorCode::PayloadTooLarge,
                 "archive trop volumineuse",
             ),
-            BuildError::Invalid(_) => internal(),
+            e @ BuildError::Invalid(_) => internal_from(&e),
         })
     });
-    built.await.map_err(|_| internal())?
+    built.await.map_err(|e| internal_from(&e))?
 }
 
 /// Archive actuelle, si c'est bien celle que le client détient.

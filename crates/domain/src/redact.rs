@@ -70,6 +70,13 @@ pub fn redact(text: &str) -> String {
     })
 }
 
+/// Ligne de journal : une seule ligne, sans caractère de contrôle ni secret reconnu. Un message
+/// venu d'un dépôt ne peut ni imiter une autre ligne, ni piloter le terminal.
+#[must_use]
+pub fn log_line(text: &str) -> String {
+    redact(text.trim_end()).replace(char::is_control, " ")
+}
+
 /// Tronque à `max` octets au plus, sur une frontière de caractère.
 #[must_use]
 pub fn truncate(text: &str, max: usize) -> (&str, bool) {
@@ -111,6 +118,13 @@ mod tests {
             assert!(!out.contains(secret.as_str()), "{out}");
             assert!(out.contains(REDACTED) && out.contains("avant") && out.contains("apres"));
         }
+    }
+
+    #[test]
+    fn a_log_message_stays_on_one_clean_line() {
+        let token = format!("ghp_{}", "0123456789abcdefghijABCDEFGHIJ");
+        let out = log_line(&format!("a\nb\u{1b}[31m {token}\r\n"));
+        assert_eq!(out, format!("a b [31m {REDACTED}"));
     }
 
     #[test]

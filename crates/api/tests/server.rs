@@ -54,9 +54,14 @@ fn start(data: &Path) -> (Server, String) {
 }
 
 fn status(addr: &str, token: &str) -> String {
+    answer(addr, token, "/v1/campaigns")
+}
+
+/// Code de la réponse à un `GET`.
+fn answer(addr: &str, token: &str, path: &str) -> String {
     let mut stream = TcpStream::connect(addr).unwrap_or_else(|e| panic!("{e}"));
     let request = format!(
-        "GET /v1/campaigns HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
          Authorization: Bearer {token}\r\n\r\n"
     );
     stream
@@ -120,6 +125,40 @@ fn closed_outputs_do_not_stop_the_server() {
     // Une erreur de lancement garde son code, même sans personne pour lire le message.
     let refused = command(&data, "0.0.0.0:0").stderr(closed()).status();
     assert_eq!(refused.ok().and_then(|s| s.code()), Some(1));
+}
+
+/// Une erreur interne se lit sur la sortie d'erreur, en une ligne et sans secret reconnu.
+#[test]
+fn internal_errors_are_explained_on_the_error_output() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    // Jeton factice assemblé à l'exécution (détection de secrets de la CI).
+    let secret = format!("ghp_{}", "0123456789abcdefghijABCDEFGHIJ");
+    let data = tmp.path().join(format!("a\nERROR faux {secret}"));
+    let mut child = command(&data, "127.0.0.1:0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let server = Server(child);
+    let mut line = String::new();
+    let mut out = BufReader::new(out.unwrap_or_else(|| panic!("stdout")));
+    out.read_line(&mut line).unwrap_or_else(|e| panic!("{e}"));
+    let addr = line.trim().trim_start_matches("ecoute sur http://");
+    fs::write(data.join("signing-key.pem"), "abimee").unwrap_or_else(|e| panic!("{e}"));
+    let token = local::read_token(&data.join(local::TOKEN_FILE)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(answer(addr, &token, "/v1/signing-key"), "500");
+    drop(server);
+    let mut log = String::new();
+    let mut err = err.unwrap_or_else(|| panic!("stderr"));
+    err.read_to_string(&mut log)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains(" ERROR qmp_api"), "{log}");
+    assert!(lines[0].contains("cle de signature") && lines[0].contains("signing-key.pem"));
+    assert!(log.contains("[EXPURGE]") && !log.contains(&secret), "{log}");
+    assert!(!log.contains(&token));
 }
 
 #[test]

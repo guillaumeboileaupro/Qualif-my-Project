@@ -8,7 +8,7 @@ use qmp_domain::ImageDigest;
 use qmp_gateway::{
     Gateway,
     git::{GitConfig, GitOps},
-    server,
+    log, server,
 };
 use qmp_runner::{Runner, RunnerConfig};
 
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     let ops = match GitOps::new(cfg) {
         Ok(ops) => ops,
         Err(e) => {
-            eprintln!("qmp-gateway: initialisation impossible : {e}");
+            log(&format!("qmp-gateway: initialisation impossible : {e}"));
             return ExitCode::FAILURE;
         }
     };
@@ -73,30 +73,32 @@ fn main() -> ExitCode {
             // Conteneurs laissés par un arrêt brutal précédent.
             match runner.sweep() {
                 Ok(0) => {}
-                Ok(n) => eprintln!("qmp-gateway: {n} conteneur(s) residuel(s) supprime(s)"),
+                Ok(n) => log(&format!(
+                    "qmp-gateway: {n} conteneur(s) residuel(s) supprime(s)"
+                )),
                 Err(e) => {
-                    eprintln!("qmp-gateway: nettoyage impossible : {e}");
+                    log(&format!("qmp-gateway: nettoyage impossible : {e}"));
                     return ExitCode::FAILURE;
                 }
             }
             Gateway::new(ops).with_runner(runner, qmp_adapters::step_registry())
         }
         Err(e) => {
-            eprintln!("qmp-gateway: {e} : operations Git seules");
+            log(&format!("qmp-gateway: {e} : operations Git seules"));
             Gateway::new(ops)
         }
     };
     let listener = match server::bind(&args.socket) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("qmp-gateway: socket : {e}");
+            log(&format!("qmp-gateway: socket : {e}"));
             return ExitCode::FAILURE;
         }
     };
     match server::serve(&listener, &gateway) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("qmp-gateway: arret : {e}");
+            log(&format!("qmp-gateway: arret : {e}"));
             ExitCode::FAILURE
         }
     }

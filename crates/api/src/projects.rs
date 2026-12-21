@@ -40,7 +40,17 @@ const EXPECTED_KINDS: [DocumentKind; 4] = [
     DocumentKind::Readme,
 ];
 
+/// Erreur 500. La réponse ne dit rien de plus ; le journal garde l'endroit du code.
+#[track_caller]
 pub(crate) fn internal() -> Failure {
+    internal_from(&"etat inattendu")
+}
+
+/// Comme [`internal`], avec la cause dans le journal.
+#[track_caller]
+pub(crate) fn internal_from(cause: &dyn std::fmt::Display) -> Failure {
+    let at = std::panic::Location::caller();
+    tracing::error!("erreur interne, {}:{} : {cause}", at.file(), at.line());
     Failure::new(
         StatusCode::INTERNAL_SERVER_ERROR,
         ErrorCode::Internal,
@@ -48,9 +58,9 @@ pub(crate) fn internal() -> Failure {
     )
 }
 
+#[track_caller]
 pub(crate) fn storage_failure(error: &StorageError) -> Failure {
-    tracing::error!(%error, "stockage");
-    internal()
+    internal_from(&format_args!("stockage : {error}"))
 }
 
 fn gateway_failure(code: GatewayErrorCode) -> Failure {
@@ -93,8 +103,7 @@ fn gateway_failure(code: GatewayErrorCode) -> Failure {
         | GatewayErrorCode::UnknownStep
         | GatewayErrorCode::RunnerUnavailable
         | GatewayErrorCode::Internal => {
-            tracing::error!(?code, "passerelle");
-            return internal();
+            return internal_from(&format_args!("passerelle : {code:?}"));
         }
     };
     Failure::new(status, code, message)
@@ -117,10 +126,7 @@ async fn gateway_call(
                 "passerelle hote injoignable, reessayer",
             ))
         }
-        Err(ClientError::Protocol) => {
-            tracing::error!("reponse de la passerelle non conforme");
-            Err(internal())
-        }
+        Err(ClientError::Protocol) => Err(internal_from(&ClientError::Protocol)),
     }
 }
 
