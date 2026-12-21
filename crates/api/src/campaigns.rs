@@ -25,10 +25,10 @@ use axum::{
 use qmp_contracts::{
     api::{
         AiRequest, ApproveCampaignRequest, Campaign, CampaignId, CampaignList, CampaignScope,
-        CreateCampaignRequest, ErrorCode, ExportedFile, PatchExport, PlanView, ProjectId,
-        RequalifyRequest, RevisePlanRequest, SupplementRequest,
+        CampaignSteps, CreateCampaignRequest, ErrorCode, ExportedFile, PatchExport, PlanView,
+        ProjectId, RequalifyRequest, RevisePlanRequest, SupplementRequest,
     },
-    gateway::{OverlayFile, SnapshotManifest},
+    gateway::{ArtifactRef, OverlayFile, SnapshotManifest},
     plan::{CampaignPlan, ResourceBudget},
     result::{CampaignResult, PatchOutcome},
 };
@@ -538,6 +538,42 @@ pub async fn cancel(
         Ok(Json(current(&state, id).await?))
     })
     .await
+}
+
+pub async fn steps(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<CampaignSteps>, Failure> {
+    let id = campaign_id(&id)?;
+    state.storage.campaign(id).await.map_err(campaign_failure)?;
+    let steps = state.storage.campaign_steps(id).await;
+    steps.map(Json).map_err(campaign_failure)
+}
+
+/// Preuve d'une campagne, en JSON, telle qu'enregistrée.
+pub async fn artifact(
+    State(state): State<Arc<AppState>>,
+    Path((id, digest)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, Failure> {
+    let unknown = || {
+        Failure::new(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            "preuve inconnue pour cette campagne",
+        )
+    };
+    let id = campaign_id(&id)?;
+    let digest = ArtifactRef::try_from(digest).map_err(|_| unknown())?;
+    let bytes = state
+        .storage
+        .campaign_artifact(id, &digest)
+        .await
+        .map_err(campaign_failure)?
+        .ok_or_else(unknown)?;
+    // Un artefact d'une autre nature (document soumis) n'est pas une preuve.
+    serde_json::from_slice(&bytes)
+        .map(Json)
+        .map_err(|_| unknown())
 }
 
 pub async fn results(

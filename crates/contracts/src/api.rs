@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    gateway::{ArtifactRef, OverlayFile},
+    gateway::{ArtifactRef, OverlayFile, StepId},
     plan::{AiProvider, CampaignPlan, ComponentRoot, Permission, ResourceBudget, Tool},
     result::PatchOutcome,
 };
@@ -362,6 +362,36 @@ pub struct CampaignList {
     pub campaigns: Vec<CampaignSummary>,
     /// Des éléments plus anciens ne sont pas listés.
     pub truncated: bool,
+}
+
+/// Avancement d'une étape enregistrée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    /// Commencée : en cours, ou interrompue et à rejouer à la reprise.
+    Started,
+    Completed,
+}
+
+/// Étape d'une campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignStep {
+    pub step: StepId,
+    pub state: StepState,
+    pub attempt: u32,
+    /// Secondes depuis l'époque Unix.
+    pub updated_at: i64,
+    /// Preuves enregistrées, lisibles par `GET /v1/campaigns/{id}/artifacts/{sha256}`.
+    pub evidence: Vec<ArtifactRef>,
+}
+
+/// `GET /v1/campaigns/{id}/steps` : étapes déjà vues, de la plus ancienne à la plus récente. Le
+/// nombre total n'est pas connu d'avance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignSteps {
+    pub steps: Vec<CampaignStep>,
 }
 
 /// Sort d'un document reçu.
