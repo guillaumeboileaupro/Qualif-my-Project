@@ -354,7 +354,7 @@ pub struct PurgeRequest {
 }
 
 /// `manifest.json` d'une archive : tous ses autres fichiers, dans l'ordre. Une empreinte prouve
-/// l'intégrité, pas l'auteur : le manifeste n'est pas signé.
+/// l'intégrité, pas l'auteur ; `manifest.sig` signe les octets de ce fichier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportManifest {
@@ -365,6 +365,17 @@ pub struct ExportManifest {
     pub commit_sha: CommitSha,
     pub plan_sha256: ArtifactRef,
     pub files: Vec<ManifestFile>,
+}
+
+/// `GET /v1/signing-key` : clé publique des archives exportées, à transmettre à leurs
+/// destinataires par un autre canal que l'archive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublicSigningKey {
+    /// Clé Ed25519, PEM.
+    pub public_key_pem: String,
+    /// Empreinte SHA-256 de la clé brute.
+    pub sha256: ArtifactRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

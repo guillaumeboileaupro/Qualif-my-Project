@@ -42,6 +42,19 @@ async fn a_campaign_is_purged_only_against_its_exported_archive() {
     assert_eq!(bytes, again);
     assert_eq!(archive.manifest.campaign_id, common::parsed(&id));
     assert!(!String::from_utf8_lossy(&bytes).contains(&env.repo.display().to_string()));
+    // Signée par la clé que l'API publie ; la clé privée ne sort jamais.
+    let (status, key) = get(&app, "/v1/signing-key").await;
+    assert_eq!(status, StatusCode::OK, "{key}");
+    assert_valid("public-signing-key", &key);
+    let pem = key["public_key_pem"].as_str().unwrap_or_default();
+    let public = qmp_report::signing::PublicKey::from_pem(pem).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(archive.check_signature(&public), Ok(()));
+    assert_eq!(key["sha256"], public.fingerprint());
+    let private = env.tmp.path().join("data/signing-key.pem");
+    let private = std::fs::read_to_string(private).unwrap_or_else(|e| panic!("{e}"));
+    let secret = private.lines().nth(1).unwrap_or_default();
+    assert!(!secret.is_empty() && !key.to_string().contains(secret));
+    assert!(!String::from_utf8_lossy(&bytes).contains(secret));
     // Télécharger n'enregistre rien, et ne permet pas encore de purger.
     assert_eq!(state().await, "completed");
     let good = json!({"archive_sha256": archive.sha256});
@@ -111,10 +124,22 @@ async fn an_unfinished_or_damaged_campaign_is_not_exported() {
         let (status, _) = send(&app, Method::DELETE, &uri, Some(&body)).await;
         assert_eq!(status, expected, "{id}");
     }
-    // Preuve altérée sur le disque : aucune archive incomplète.
     let _silent = silent_gateway(&mut env);
     let silent = std::mem::replace(&mut env.app, app);
     let id = finished(&env, &silent).await;
+    let export = format!("/v1/campaigns/{id}/export");
+    // Clé inutilisable : ni archive, ni clé publique, ni remplacement.
+    let key = env.tmp.path().join("data/signing-key.pem");
+    std::fs::write(&key, "abimee").unwrap_or_else(|e| panic!("{e}"));
+    for uri in ["/v1/signing-key", &export] {
+        let (status, body) = get(&env.app, uri).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{uri}");
+        assert!(body.to_string().contains("signing-key.pem"), "{body}");
+        assert!(!body.to_string().contains("abimee"), "{body}");
+    }
+    assert_eq!(std::fs::read(&key).ok(), Some(b"abimee".to_vec()));
+    std::fs::remove_file(&key).unwrap_or_else(|e| panic!("{e}"));
+    // Preuve altérée sur le disque : aucune archive incomplète.
     let (_, steps) = get(&env.app, &format!("/v1/campaigns/{id}/steps")).await;
     let mut all = steps["steps"].as_array().into_iter().flatten();
     let sha = all.find_map(|s| s["evidence"][0].as_str());
@@ -123,7 +148,6 @@ async fn an_unfinished_or_damaged_campaign_is_not_exported() {
     let object = env.tmp.path().join(object);
     assert!(object.exists(), "{}", object.display());
     std::fs::write(&object, b"{}").unwrap_or_else(|e| panic!("{e}"));
-    let export = format!("/v1/campaigns/{id}/export");
     let (status, _, body) = raw(&env.app, &export).await;
     assert!(status.is_server_error(), "{status}");
     assert!(!body.starts_with(b"PK"));

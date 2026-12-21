@@ -129,16 +129,25 @@ pub fn api_with(
     storage: Arc<qmp_storage::Storage>,
     ollama: Option<qmp_ai::ollama::Ollama>,
 ) -> Router {
+    let signing_key = signing_key(&gateway_socket);
     router(
         ApiConfig {
             token: ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}")),
             allowed_origins: Vec::new(),
             gateway_socket,
             ollama,
+            signing_key,
         },
         storage,
     )
     .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Clé de signature du dossier de données de l'environnement de ce socket.
+pub fn signing_key(socket: &Path) -> PathBuf {
+    let base = socket.ancestors().find(|p| p.join("data").is_dir());
+    let base = base.unwrap_or_else(|| panic!("{}", socket.display()));
+    base.join("data/signing-key.pem")
 }
 
 /// Même stockage, derrière une passerelle qui ne répond jamais : les campagnes lancées restent en

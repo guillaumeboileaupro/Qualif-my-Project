@@ -138,6 +138,7 @@ async fn serve(env: &Env, socket: PathBuf) -> SocketAddr {
     let config = ApiConfig {
         token: ApiToken::new(TOKEN).unwrap_or_else(|e| panic!("{e}")),
         allowed_origins: vec![origin.unwrap_or_else(|e| panic!("{e}"))],
+        signing_key: common::signing_key(&socket),
         gateway_socket: socket,
         ollama: None,
     };

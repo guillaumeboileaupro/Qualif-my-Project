@@ -47,6 +47,7 @@ subtle = "=2.6.1"
 uuid = { version = "=1.29.3", features = ["serde", "v4"] }
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 sha2 = "=0.11.3"
+ed25519-dalek = { version = "=3.0.0", features = ["pem"] }
 libc = "=0.2.191"
 tempfile = "=3.27.0"
 regex = { version = "=1.13.2", default-features = false, features = ["std", "unicode-perl"] }

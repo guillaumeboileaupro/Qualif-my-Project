@@ -69,7 +69,15 @@ enum Command {
         output: Option<PathBuf>,
     },
     /// Vérifie une archive, sans serveur ni jeton.
-    Verify { archive: PathBuf },
+    Verify {
+        archive: PathBuf,
+        /// Clé publique de l'auteur (PEM), reçue autrement qu'avec l'archive : la signature doit
+        /// alors être la sienne.
+        #[arg(long)]
+        public_key: Option<PathBuf>,
+    },
+    /// Affiche la clé publique à transmettre aux destinataires de vos archives.
+    PublicKey,
     /// Supprime définitivement une campagne exportée, sur présentation de son archive.
     Purge {
         campaign: Uuid,
@@ -167,7 +175,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 SchemaAction::Check { dir } => schemas::check(dir),
             };
         }
-        Command::Verify { archive } => return archive::check(archive, cli.json),
+        Command::Verify {
+            archive,
+            public_key,
+        } => return archive::check(archive, public_key.as_deref(), cli.json),
         _ => {}
     }
     let file = cli
@@ -206,6 +217,10 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Results { campaign } => show.print(
             client.get(&format!("/v1/campaigns/{campaign}/results"))?,
             render::result,
+        ),
+        Command::PublicKey => show.print(
+            client.get("/v1/signing-key")?,
+            |k: &qmp_contracts::api::PublicSigningKey| k.public_key_pem.clone(),
         ),
         Command::Export { campaign, output } => archive::export(&client, &show, campaign, output),
         Command::Purge {

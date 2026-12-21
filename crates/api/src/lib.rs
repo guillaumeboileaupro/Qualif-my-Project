@@ -69,6 +69,8 @@ pub struct ApiConfig {
     /// Serveur Ollama local et modèle, pour l'analyse IA consultative (T11). Absent : seules les
     /// campagnes sans fournisseur IA obtiennent une analyse complète.
     pub ollama: Option<qmp_ai::ollama::Ollama>,
+    /// Clé de signature des archives, créée au premier export.
+    pub signing_key: std::path::PathBuf,
 }
 
 /// État partagé des requêtes.
@@ -109,6 +111,7 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
             "/v1/campaigns/{id}",
             get(campaigns::get).delete(exports::purge),
         )
+        .route("/v1/signing-key", get(exports::public_key))
         .route("/v1/campaigns/{id}/plan", post(campaigns::revise))
         .route(
             "/v1/campaigns/{id}/supplements",

@@ -211,6 +211,10 @@ async function purge() {
   await click("Exporter l'archive ZIP");
   await title("exportée");
   assert.equal(await js("window.saved.type"), "application/zip");
+  await js("window.archive = window.saved");
+  await click("Clé publique de signature");
+  await sees("à transmettre séparément");
+  assert.match(await js("window.saved.text()"), /^-----BEGIN PUBLIC KEY-----\n/);
   await js(`document.querySelector("#purge summary").click()`);
   await layout("purge");
   await click("Supprimer définitivement");
@@ -220,7 +224,7 @@ async function purge() {
   await click("Supprimer définitivement");
   await sees("n'est pas l'export actuel");
   await title("exportée");
-  await present("window.saved");
+  await present("window.archive");
   await js(`document.querySelector("#keep").click()`);
   await click("Supprimer définitivement");
   await title("purgée");

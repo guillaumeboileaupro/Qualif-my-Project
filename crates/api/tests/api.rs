@@ -28,6 +28,7 @@ async fn app() -> (Router, tempfile::TempDir) {
             allowed_origins: vec![HeaderValue::from_static(DASHBOARD)],
             gateway_socket: dir.path().join("absent.sock"),
             ollama: None,
+            signing_key: "/nonexistent/key".into(),
         },
         std::sync::Arc::new(storage),
     )
@@ -176,6 +177,7 @@ async fn every_documented_route_requires_the_token() {
         (Method::GET, format!("/v1/campaigns/{PROJECT}/results")),
         (Method::GET, format!("/v1/campaigns/{PROJECT}/export")),
         (Method::DELETE, format!("/v1/campaigns/{PROJECT}")),
+        (Method::GET, "/v1/signing-key".to_owned()),
         (Method::GET, "/v1/unknown".to_owned()),
     ];
     for (method, uri) in routes {

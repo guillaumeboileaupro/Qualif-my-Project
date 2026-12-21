@@ -84,6 +84,10 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::PurgeRequest>("purge-request"),
         ),
         (
+            "public-signing-key",
+            schema_for::<api::PublicSigningKey>("public-signing-key"),
+        ),
+        (
             "export-manifest",
             schema_for::<api::ExportManifest>("export-manifest"),
         ),
