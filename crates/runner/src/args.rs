@@ -39,7 +39,11 @@ pub const COMPONENT_ENV: &str = "QMP_COMPONENT";
 /// préparées dans ce même espace borné (jamais sur l'hôte), se place dans le composant puis
 /// exécute l'étape. La commande de l'étape est passée en paramètres positionnels (`"$@"`) et le
 /// composant par variable : rien n'est interpolé.
-pub const BOOTSTRAP: &str = "mkdir /work/repo /work/deps && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && { [ ! -d /overlay ] || cp -R /overlay/. /work/repo/; } && { [ ! -f /deps.tar ] || tar -xf /deps.tar -C /work/deps; } && cd \"/work/repo/$QMP_COMPONENT\" && exec \"$@\"";
+///
+/// L'amorce reste le processus principal et rend le code de l'étape. Si le noyau a tué un processus
+/// pour dépassement de mémoire (`oom_kill`, cgroup v2), elle attend une seconde : `containerd` lit
+/// ce compteur dans le cgroup du conteneur et perd l'événement si le cgroup disparaît avant.
+pub const BOOTSTRAP: &str = "mkdir /work/repo /work/deps && cp -R /src/. /work/repo/ && chmod -R u+w /work/repo && { [ ! -d /overlay ] || cp -R /overlay/. /work/repo/; } && { [ ! -f /deps.tar ] || tar -xf /deps.tar -C /work/deps; } && cd \"/work/repo/$QMP_COMPONENT\" || exit; \"$@\"; s=$?; e=/sys/fs/cgroup/memory.events; [ ! -r $e ] || while read -r k v; do [ \"$k\" != oom_kill ] || [ \"$v\" = 0 ] || sleep 1; done < $e; exit $s";
 
 /// Conteneur à lancer.
 #[derive(Debug, Clone, PartialEq, Eq)]

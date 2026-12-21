@@ -107,7 +107,7 @@ Implémenté en T06 :
   - Limites : `--pids-limit`, `--memory` égal à `--memory-swap`, `--cpus`, tmpfs `/work` (taille demandée) et `/tmp` (64 Mio), toutes plafonnées par la passerelle.
   - Source : l'arbre de l'instantané est monté en lecture seule (`--mount ...,readonly`) puis copié dans `/work/repo` par un script d'amorce constant. La commande de l'étape lui est passée en paramètres positionnels, jamais interpolée.
 - **Images** : seules les images épinglées par digest et autorisées par la passerelle sont utilisables. `runner_pull` les télécharge et inventorie les noms de leurs variables d'environnement, sans leurs valeurs.
-- **Délai** : le conteneur est arrêté par le moteur (`docker kill`). `docker inspect` distingue fin normale, délai, mémoire dépassée (`OOMKilled`) et arrêt demandé.
+- **Délai** : le conteneur est arrêté par le moteur (`docker kill`). `docker inspect` distingue fin normale, délai, mémoire dépassée (`OOMKilled`) et arrêt demandé. L'amorce reste le processus principal et, si le noyau a tué un processus pour dépassement (cgroup v2), attend une seconde avant de finir : sinon le cgroup peut disparaître avant que `containerd` ne lise l'événement, qui est alors perdu. En cgroup v1, cette perte reste possible : l'étape est alors rendue comme une fin en code 137, jamais comme un succès.
 - **Nettoyage** : `docker rm -f` après chaque étape, quelle qu'en soit l'issue, puis vérification qu'aucun conteneur ne subsiste. `runner_kill` vise les étiquettes de la campagne. Au démarrage, la passerelle supprime les conteneurs `qmp.managed` résiduels.
 - **Sorties** : 256 Kio par flux, expurgées (formats de jetons connus, clés PEM, affectations `*TOKEN*=`, identifiants dans les URL).
 - **Passerelle** :
