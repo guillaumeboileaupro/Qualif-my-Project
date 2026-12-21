@@ -1,7 +1,13 @@
 //! Binaire `qmp-server` : API locale, sur la boucle locale uniquement. Il n'a aucun privilège Git
 //! ou Docker : il parle à `qmp-gateway` par son socket Unix.
 
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{
+    io::{self, Write},
+    net::SocketAddr,
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+};
 
 use axum::http::HeaderValue;
 use clap::Parser;
@@ -36,12 +42,18 @@ struct Args {
     ollama_model: Option<String>,
 }
 
+/// Écrit une ligne d'information. Une sortie fermée n'arrête pas le serveur, contrairement à
+/// `println!`, qui panique.
+fn say(mut out: impl Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     match serve(Args::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("qmp-server: {message}");
+            say(io::stderr(), &format!("qmp-server: {message}"));
             ExitCode::FAILURE
         }
     }
@@ -73,10 +85,9 @@ async fn serve(args: Args) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     if !paused.is_empty() {
-        eprintln!(
-            "qmp-server: {} campagne(s) interrompue(s) mise(s) en pause",
-            paused.len()
-        );
+        let count = paused.len();
+        let line = format!("qmp-server: {count} campagne(s) interrompue(s) mise(s) en pause");
+        say(io::stderr(), &line);
     }
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
@@ -100,11 +111,10 @@ async fn serve(args: Args) -> Result<(), String> {
         },
         Arc::new(storage),
     )?;
-    println!("ecoute sur http://{addr}");
-    println!(
-        "jeton a coller dans le dashboard : {}",
-        token_file.display()
-    );
+    say(io::stdout(), &format!("ecoute sur http://{addr}"));
+    let file = token_file.display();
+    let line = format!("jeton a coller dans le dashboard : {file}");
+    say(io::stdout(), &line);
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
