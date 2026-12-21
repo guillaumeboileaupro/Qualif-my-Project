@@ -1,16 +1,13 @@
 //! Binaire `qmp-server` : API locale, sur la boucle locale uniquement. Il n'a aucun privilège Git
 //! ou Docker : il parle à `qmp-gateway` par son socket Unix.
 
-use std::{
-    io::{self, Write},
-    net::SocketAddr,
-    path::PathBuf,
-    process::ExitCode,
-    sync::Arc,
-};
+mod diagnostics;
+
+use std::{io, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 
 use axum::http::HeaderValue;
 use clap::Parser;
+use diagnostics::say;
 use qmp_ai::ollama::Ollama;
 use qmp_api::{ApiConfig, ApiToken, router};
 use qmp_contracts::local;
@@ -42,12 +39,6 @@ struct Args {
     ollama_model: Option<String>,
 }
 
-/// Écrit une ligne d'information. Une sortie fermée n'arrête pas le serveur, contrairement à
-/// `println!`, qui panique.
-fn say(mut out: impl Write, line: &str) {
-    let _ = writeln!(out, "{line}");
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
     match serve(Args::parse()).await {
@@ -60,6 +51,7 @@ async fn main() -> ExitCode {
 }
 
 async fn serve(args: Args) -> Result<(), String> {
+    diagnostics::install()?;
     if !args.listen.ip().is_loopback() {
         return Err("adresse d'ecoute hors de la boucle locale refusee".to_owned());
     }

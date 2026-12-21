@@ -22,7 +22,7 @@ use qmp_contracts::gateway::{
     GatewayErrorCode, GatewayOperation, GatewayResponse, MAX_GATEWAY_MESSAGE_BYTES,
 };
 
-use crate::{DecodeError, Gateway, decode_request, handle};
+use crate::{DecodeError, Gateway, decode_request, handle, log};
 
 /// Opérations servies simultanément ; au-delà, seules les demandes d'arrêt sont servies.
 pub const MAX_CONNECTIONS: usize = 16;
@@ -111,7 +111,7 @@ pub fn serve_with_limit(
             let active = &active;
             scope.spawn(move || {
                 if let Err(e) = serve_one(stream, gateway, saturated) {
-                    eprintln!("qmp-gateway: connexion abandonnee : {}", e.kind());
+                    log(&format!("qmp-gateway: connexion abandonnee : {}", e.kind()));
                 }
                 active.fetch_sub(1, Ordering::SeqCst);
             });

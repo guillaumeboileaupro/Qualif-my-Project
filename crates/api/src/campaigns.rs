@@ -43,7 +43,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, Failure, execution,
-    projects::{ensure_snapshot, internal, storage_failure},
+    projects::{ensure_snapshot, internal, internal_from, storage_failure},
     validation,
 };
 
@@ -514,7 +514,9 @@ pub async fn resume(
 pub(crate) async fn uninterrupted<T: Send + 'static>(
     operation: impl Future<Output = Result<T, Failure>> + Send + 'static,
 ) -> Result<T, Failure> {
-    tokio::spawn(operation).await.map_err(|_| internal())?
+    tokio::spawn(operation)
+        .await
+        .map_err(|e| internal_from(&e))?
 }
 
 /// Lance la campagne si elle est en cours, et renvoie son état au lancement. Approuvée pendant

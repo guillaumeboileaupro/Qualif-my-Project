@@ -20,6 +20,7 @@ mod runs;
 pub mod server;
 
 use std::{
+    io::Write,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::Duration,
@@ -33,7 +34,7 @@ use qmp_contracts::{
     },
     plan::ComponentRoot,
 };
-use qmp_domain::{CommitSha, ImageDigest};
+use qmp_domain::{CommitSha, ImageDigest, redact::log_line};
 use qmp_runner::{Deps, Job, Runner, RunnerError, StepRegistry};
 use sha2::{Digest, Sha256};
 
@@ -278,6 +279,12 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
     }
 }
 
+/// Écrit une ligne de diagnostic sur la sortie d'erreur. Une sortie fermée n'arrête rien,
+/// contrairement à `eprintln!`, qui panique.
+pub fn log(message: &str) {
+    let _ = writeln!(std::io::stderr(), "{}", log_line(message));
+}
+
 /// Exécute une requête décodée.
 #[must_use]
 pub fn handle(gateway: &Gateway, request: &GatewayRequest) -> GatewayResponse {
@@ -286,7 +293,7 @@ pub fn handle(gateway: &Gateway, request: &GatewayRequest) -> GatewayResponse {
         Err(failure) => {
             if let Some(detail) = failure.detail {
                 // Diagnostic local de la passerelle ; jamais renvoyé au client.
-                eprintln!("qmp-gateway: erreur interne : {detail}");
+                log(&format!("qmp-gateway: erreur interne : {detail}"));
             }
             GatewayResponse::error(failure.code, &failure.message)
         }
