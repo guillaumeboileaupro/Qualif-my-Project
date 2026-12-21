@@ -9,7 +9,7 @@ use std::{
 };
 
 use qmp_contracts::api::{Campaign, MAX_EXPORT_BYTES};
-use qmp_report::Verified;
+use qmp_report::{Verified, signing::PublicKey};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -44,10 +44,34 @@ fn load_for(path: &Path, campaign: Uuid) -> Result<Verified, String> {
     }
 }
 
-pub fn check(path: &Path, json: bool) -> Result<(), String> {
-    let Verified { manifest, sha256 } = load(path)?;
+/// Vérifie une archive et, si une clé publique est donnée, sa signature.
+pub fn check(path: &Path, public_key: Option<&Path>, json: bool) -> Result<(), String> {
+    let verified = load(path)?;
+    let signer = public_key
+        .map(|file| {
+            let fail = |e: &dyn std::fmt::Display| format!("{} : {e}", file.display());
+            let text = fs::read_to_string(file).map_err(|e| fail(&e))?;
+            let key = PublicKey::from_pem(&text).map_err(|e| fail(&e))?;
+            let checked = verified.check_signature(&key);
+            checked.map_err(|e| format!("{} : {e}", path.display()))?;
+            Ok::<_, String>(key.fingerprint())
+        })
+        .transpose()?;
+    let signature = match (&signer, verified.has_signature()) {
+        (Some(_), _) => "valid",
+        (None, true) => "not_checked",
+        (None, false) => "absent",
+    };
+    let Verified {
+        manifest, sha256, ..
+    } = verified;
     if json {
-        let value = json!({"archive_sha256": sha256, "manifest": manifest});
+        let value = json!({
+            "archive_sha256": sha256,
+            "manifest": manifest,
+            "signature": signature,
+            "public_key_sha256": signer,
+        });
         println!("{}", crate::render::json(&value));
         return Ok(());
     }
@@ -59,7 +83,11 @@ pub fn check(path: &Path, json: bool) -> Result<(), String> {
     if redacted > 0 {
         println!("{redacted} fichier(s) expurge(s) de secrets reconnus");
     }
-    println!("non signee : l'integrite est prouvee, pas l'auteur");
+    match signer {
+        Some(key) => println!("signature valide, cle publique {key}"),
+        None if signature == "absent" => println!("non signee : auteur non prouve"),
+        None => println!("signee, auteur non verifie : relancer avec --public-key <cle.pem>"),
+    }
     Ok(())
 }
 

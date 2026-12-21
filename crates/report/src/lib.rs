@@ -3,9 +3,15 @@
 //!
 //! Crate pure et déterministe : la même campagne donne toujours la même archive. Le serveur peut
 //! donc reconnaître, par sa seule empreinte, l'archive que l'utilisateur détient. L'archive ne
-//! contient ni date d'export, ni chemin local du dépôt.
+//! contient ni date d'export, ni chemin local du dépôt. Sa signature Ed25519, elle aussi
+//! déterministe, ne change pas cette propriété.
 
 mod html;
+mod junit;
+mod pdf;
+mod sarif;
+pub mod signing;
+mod text;
 mod zip;
 
 use std::{collections::BTreeMap, fmt::Write as _};
@@ -21,8 +27,12 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use signing::{PublicKey, Signer};
+
 const FORMAT_VERSION: u32 = 1;
 const MANIFEST: &str = "manifest.json";
+/// Signature Ed25519 brute (64 octets) des octets de `manifest.json`.
+const SIGNATURE: &str = "manifest.sig";
 const SUMS: &str = "SHA256SUMS";
 
 /// Contenu d'une campagne terminée.
@@ -63,6 +73,8 @@ pub enum VerifyError {
     Manifest,
     #[error("le contenu ne correspond pas au manifeste : {0}")]
     Mismatch(String),
+    #[error("signature absente, ou qui n'est pas celle de cette cle publique")]
+    Signature,
 }
 
 /// Archive intacte.
@@ -71,6 +83,29 @@ pub struct Verified {
     pub manifest: ExportManifest,
     /// Empreinte de l'archive entière.
     pub sha256: ArtifactRef,
+    signed: Vec<u8>,
+    signature: Option<Vec<u8>>,
+}
+
+impl Verified {
+    /// Une signature est présente ; elle ne prouve rien avant [`Self::check_signature`].
+    #[must_use]
+    pub const fn has_signature(&self) -> bool {
+        self.signature.is_some()
+    }
+
+    /// Vérifie que le détenteur de cette clé a signé le manifeste, donc toute l'archive.
+    ///
+    /// # Errors
+    /// [`VerifyError::Signature`] si la signature manque ou vient d'une autre clé.
+    pub fn check_signature(&self, key: &PublicKey) -> Result<(), VerifyError> {
+        let signature = self.signature.as_deref().ok_or(VerifyError::Signature)?;
+        if key.accepts(&self.signed, signature) {
+            Ok(())
+        } else {
+            Err(VerifyError::Signature)
+        }
+    }
 }
 
 fn digest(bytes: &[u8]) -> Option<ArtifactRef> {
@@ -154,18 +189,22 @@ impl Files {
     }
 }
 
-/// Construit l'archive d'une campagne.
+/// Construit l'archive d'une campagne, signée par `signer`.
 ///
 /// # Errors
 /// [`BuildError::TooLarge`] au-delà de [`MAX_EXPORT_BYTES`], [`BuildError::Invalid`] si une preuve
 /// n'est pas du JSON ou si un contenu ne peut pas être décrit.
-pub fn build(input: &Input) -> Result<Archive, BuildError> {
+pub fn build(input: &Input, signer: &Signer) -> Result<Archive, BuildError> {
     let (result, changed) = clean(&input.result, "resultat")?;
     let (plan, plan_changed) = clean(&input.plan, "plan")?;
     let mut files = Files::default();
+    let any = changed || plan_changed;
     let page = html::report(&result, &plan);
-    files.add("report.html", page.into_bytes(), changed || plan_changed);
+    files.add("report.html", page.into_bytes(), any);
     files.json("report.json", &result, changed)?;
+    files.add("report.pdf", pdf::report(&result, &plan), any);
+    files.add("junit.xml", junit::report(&result).into_bytes(), changed);
+    files.json("report.sarif", &sarif::report(&result, &plan), any)?;
     files.json("plan.json", &plan, plan_changed)?;
     files.json("steps.json", &input.steps, false)?;
     for (sha, bytes) in &input.evidence {
@@ -205,7 +244,11 @@ pub fn build(input: &Input) -> Result<Archive, BuildError> {
         plan_sha256: result.plan_sha256,
         files: listed,
     };
-    files.json(MANIFEST, &manifest, false)?;
+    let manifest =
+        serde_json::to_vec_pretty(&manifest).map_err(|_| BuildError::Invalid("manifeste"))?;
+    let signature = signer.sign(&manifest);
+    files.add(MANIFEST, manifest.clone(), false);
+    files.add(SIGNATURE, signature, false);
 
     let entries: Vec<(&str, &[u8])> = files
         .0
@@ -217,7 +260,6 @@ pub fn build(input: &Input) -> Result<Archive, BuildError> {
         return Err(BuildError::TooLarge);
     }
     let sha256 = digest(&bytes).ok_or(BuildError::Invalid("empreinte"))?;
-    let manifest = files.0.pop().map(|f| f.bytes).unwrap_or_default();
     Ok(Archive {
         bytes,
         sha256,
@@ -242,12 +284,13 @@ fn listed_file(f: &File) -> Result<ManifestFile, BuildError> {
 /// [`VerifyError`] à la première différence.
 pub fn verify(bytes: &[u8]) -> Result<Verified, VerifyError> {
     let mut files = zip::read(bytes).ok_or(VerifyError::NotCanonical)?;
-    let (name, manifest) = files.pop().ok_or(VerifyError::Manifest)?;
+    let signature = files.pop_if(|(name, _)| *name == SIGNATURE);
+    let (name, signed) = files.pop().ok_or(VerifyError::Manifest)?;
     if name != MANIFEST {
         return Err(VerifyError::Manifest);
     }
     let manifest: ExportManifest =
-        serde_json::from_slice(manifest).map_err(|_| VerifyError::Manifest)?;
+        serde_json::from_slice(signed).map_err(|_| VerifyError::Manifest)?;
     if manifest.format_version != FORMAT_VERSION {
         return Err(VerifyError::Manifest);
     }
@@ -265,6 +308,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified, VerifyError> {
     Ok(Verified {
         manifest,
         sha256: digest(bytes).ok_or(VerifyError::NotCanonical)?,
+        signed: signed.to_vec(),
+        signature: signature.map(|(_, bytes)| bytes.to_vec()),
     })
 }
 
@@ -298,7 +343,15 @@ mod tests {
     #[test]
     fn a_well_formed_archive_must_match_its_manifest_exactly() {
         let two = [("a", "un"), ("b", "deux")];
-        assert!(verify(&forged(&two, &two, FORMAT_VERSION)).is_ok());
+        let unsigned = verify(&forged(&two, &two, FORMAT_VERSION));
+        let unsigned = unsigned.unwrap_or_else(|e| panic!("{e}"));
+        assert!(!unsigned.has_signature());
+        // Signature retirée : une clé attendue n'est jamais satisfaite.
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let signer =
+            Signer::load_or_create(&dir.path().join("k")).unwrap_or_else(|e| panic!("{e}"));
+        let checked = unsigned.check_signature(&signer.public_key());
+        assert_eq!(checked, Err(VerifyError::Signature));
         let mismatch = |held: &[(&str, &str)]| {
             matches!(
                 verify(&forged(&two, held, FORMAT_VERSION)),

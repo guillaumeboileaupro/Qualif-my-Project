@@ -180,6 +180,22 @@ async fn an_archive_is_exported_verified_and_required_to_purge() {
     let value = cli.json(&["verify", &zip]).await;
     assert_eq!(value["manifest"]["campaign_id"], id.as_str());
 
+    // Auteur : prouvé par sa clé publique, par aucune autre.
+    let (mine, stranger) = (path("mine.pem"), path("stranger.pem"));
+    let pem = cli.ok(&["public-key"]).await;
+    fs::write(&mine, &pem).unwrap_or_else(|e| panic!("{e}"));
+    let out = cli.ok(&["verify", &zip]).await;
+    assert!(out.contains("auteur non verifie"), "{out}");
+    let out = cli.ok(&["verify", &zip, "--public-key", &mine]).await;
+    assert!(out.contains("signature valide"), "{out}");
+    let other_key = cli.env.tmp.path().join("other-private.pem");
+    let other_key = qmp_report::signing::Signer::load_or_create(&other_key);
+    let other_key = other_key.unwrap_or_else(|e| panic!("{e}")).public_key();
+    let other_key = other_key.to_pem().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&stranger, other_key).unwrap_or_else(|e| panic!("{e}"));
+    let (ok, _, err) = cli.run(&["verify", &zip, "--public-key", &stranger]).await;
+    assert!(!ok && err.contains("signature"), "{err}");
+
     // Archive abîmée ou d'une autre campagne : refusée, rien n'est supprimé.
     let mut bytes = before.clone();
     let middle = bytes.len() / 2;

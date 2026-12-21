@@ -8,6 +8,7 @@ use clap::Parser;
 use qmp_ai::ollama::Ollama;
 use qmp_api::{ApiConfig, ApiToken, router};
 use qmp_contracts::local;
+use qmp_report::signing::KEY_FILE;
 use qmp_storage::Storage;
 use uuid::Uuid;
 
@@ -95,6 +96,7 @@ async fn serve(args: Args) -> Result<(), String> {
             allowed_origins,
             gateway_socket: args.gateway_socket,
             ollama,
+            signing_key: data.join(KEY_FILE),
         },
         Arc::new(storage),
     )?;

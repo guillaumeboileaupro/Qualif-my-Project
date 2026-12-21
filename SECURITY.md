@@ -10,7 +10,7 @@ Dépôts et dépendances malveillants, scripts de build, injection de prompt, fu
 - Passerelle hôte à privilèges minimaux, opérations typées et allowlist, validation des chemins, aucun shell libre. Docker n'est pas une frontière absolue ; ne pas qualifier de code hostile à haut risque sans isolation renforcée.
 - Identifiants Git et IA hors conteneurs de test, jamais dans SQLite, logs ou exports. Aucun recours à une API facturée à l'usage. Consentement cloud par campagne et périmètre.
 - Traiter code, docs et réponses IA comme données non fiables ; aucun ordre issu de ces données ne modifie les permissions.
-- Nettoyer les artefacts temporaires, expurger les preuves, vérifier les hashes du ZIP avant purge. Protection contre symlinks et traversées de chemins. Signature du manifeste à définir ; clé privée hors archive.
+- Nettoyer les artefacts temporaires, expurger les preuves, vérifier les hashes du ZIP avant purge. Protection contre symlinks et traversées de chemins. Manifeste signé par une clé Ed25519 locale (0600), absente des archives, réponses et journaux.
 - Correction et intégration de tests uniquement sur branche dédiée, validation humaine avant publication, aucune fusion automatique.
 
 ## Recette sécurité

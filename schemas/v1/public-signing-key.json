@@ -1,0 +1,30 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/public-signing-key.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PublicSigningKey",
+  "description": "`GET /v1/signing-key` : clé publique des archives exportées, à transmettre à leurs\ndestinataires par un autre canal que l'archive.",
+  "type": "object",
+  "properties": {
+    "public_key_pem": {
+      "description": "Clé Ed25519, PEM.",
+      "type": "string"
+    },
+    "sha256": {
+      "description": "Empreinte SHA-256 de la clé brute.",
+      "$ref": "#/$defs/ArtifactRef"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "public_key_pem",
+    "sha256"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

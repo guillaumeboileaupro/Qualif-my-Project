@@ -218,9 +218,14 @@ function archive(c, refresh) {
     await refresh();
   }, "primary");
   if (c.state !== "exported") return exporting;
+  const publicKey = action("Clé publique de signature", async () => {
+    const key = await get("/signing-key");
+    save(new Blob([key.public_key_pem], { type: "application/x-pem-file" }), "qmp-public-key.pem");
+    report(`Clé publique enregistrée, à transmettre séparément de l'archive. Empreinte ${key.sha256}`);
+  });
   const file = h("input", { type: "file", id: "archive", accept: ".zip" });
   const keep = h("input", { type: "checkbox", id: "keep" });
-  return [exporting, h("details", { id: "purge" },
+  return [h("div", { class: "row" }, exporting, publicKey), h("details", { id: "purge" },
     h("summary", null, "Supprimer définitivement cette campagne"),
     h("div", { class: "body" },
       h("p", null, "Le plan, les résultats et les preuves seront effacés de ce poste, sans retour possible. Seule l'archive que vous avez enregistrée les conservera."),

@@ -61,6 +61,7 @@ fn rust_accepts(schema: &str, value: &Value) -> bool {
         "campaign-list" => serde_json::from_value::<api::CampaignList>(v).is_ok(),
         "record-export-request" => serde_json::from_value::<api::RecordExportRequest>(v).is_ok(),
         "purge-request" => serde_json::from_value::<api::PurgeRequest>(v).is_ok(),
+        "public-signing-key" => serde_json::from_value::<api::PublicSigningKey>(v).is_ok(),
         "export-manifest" => serde_json::from_value::<api::ExportManifest>(v).is_ok(),
         "patch-export" => serde_json::from_value::<api::PatchExport>(v).is_ok(),
         "approve-campaign-request" => {

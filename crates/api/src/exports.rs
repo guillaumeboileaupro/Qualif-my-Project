@@ -3,6 +3,7 @@
 //! - `GET /v1/campaigns/{id}/export` : archive ZIP déterministe, sans changement d'état.
 //! - `POST /v1/campaigns/{id}/export` : le client a vérifié l'archive reçue ; son empreinte doit
 //!   être celle que le serveur recalcule. La campagne passe à `exported`.
+//! - `GET /v1/signing-key` : clé publique qui vérifie la signature des archives.
 //! - `DELETE /v1/campaigns/{id}` : purge définitive, seulement d'une campagne exportée et sur
 //!   présentation de l'empreinte de l'archive détenue.
 
@@ -16,12 +17,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use qmp_contracts::{
-    api::{Campaign, CampaignId, ErrorCode, PurgeRequest, RecordExportRequest},
+    api::{Campaign, CampaignId, ErrorCode, PublicSigningKey, PurgeRequest, RecordExportRequest},
     gateway::{ArtifactRef, OverlayFile},
     result::PatchOutcome,
 };
 use qmp_domain::CampaignState;
-use qmp_report::{Archive, BuildError, Input};
+use qmp_report::{Archive, BuildError, Input, signing::Signer};
 use qmp_storage::PurgeOptions;
 
 use crate::{
@@ -30,6 +31,30 @@ use crate::{
     projects::{internal, storage_failure},
     validation,
 };
+
+/// Clé de signature, créée au premier usage. Bloquant.
+fn signer(state: &AppState) -> Result<Signer, Failure> {
+    let path = &state.config.signing_key;
+    Signer::load_or_create(path).map_err(|e| {
+        tracing::error!("cle de signature {} : {e}", path.display());
+        Failure::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "cle de signature inutilisable : signing-key.pem doit etre une cle Ed25519 en mode 600",
+        )
+    })
+}
+
+pub async fn public_key(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<PublicSigningKey>, Failure> {
+    let signer = tokio::task::spawn_blocking(move || signer(&state)).await;
+    let key = signer.map_err(|_| internal())??.public_key();
+    Ok(Json(PublicSigningKey {
+        public_key_pem: key.to_pem().map_err(|_| internal())?,
+        sha256: ArtifactRef::try_from(key.fingerprint()).map_err(|_| internal())?,
+    }))
+}
 
 /// Construit l'archive d'une campagne terminée ou déjà exportée.
 async fn archive(state: &Arc<AppState>, id: CampaignId) -> Result<Archive, Failure> {
@@ -90,7 +115,7 @@ async fn archive(state: &Arc<AppState>, id: CampaignId) -> Result<Archive, Failu
             tests,
             patch,
         };
-        qmp_report::build(&input).map_err(|e| match e {
+        qmp_report::build(&input, &signer(&state)?).map_err(|e| match e {
             BuildError::TooLarge => Failure::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 ErrorCode::PayloadTooLarge,

@@ -2,7 +2,7 @@
   "$id": "https://qualif-my-project.local/schemas/v1/export-manifest.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ExportManifest",
-  "description": "`manifest.json` d'une archive : tous ses autres fichiers, dans l'ordre. Une empreinte prouve\nl'intégrité, pas l'auteur : le manifeste n'est pas signé.",
+  "description": "`manifest.json` d'une archive : tous ses autres fichiers, dans l'ordre. Une empreinte prouve\nl'intégrité, pas l'auteur ; `manifest.sig` signe les octets de ce fichier.",
   "type": "object",
   "properties": {
     "campaign_id": {
