@@ -1,4 +1,4 @@
-//! Expurgation des sorties d'étape (F15) : formats de secrets reconnus et affectations
+//! Expurgation des sorties d'étape et des exports (F14, F15) : formats de secrets reconnus et affectations
 //! `NOM_SECRET=valeur`. Défense en profondeur : aucun secret n'est fourni aux conteneurs.
 
 use std::sync::LazyLock;
@@ -50,7 +50,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "${1}${2}'[EXPURGE]'",
         ),
         rule(
-            &format!(r#"(?i)\b({SENSITIVE_NAME})(["']?\s*[:=]\s*)[^\s"',;}}\]]+"#),
+            // Une valeur déjà expurgée est reprise entière : expurger deux fois ne change rien.
+            &format!(r#"(?i)\b({SENSITIVE_NAME})(["']?\s*[:=]\s*)(?:\[EXPURGE\]|[^\s"',;}}\]]+)"#),
             "${1}${2}[EXPURGE]",
         ),
         // Identifiants dans une URL : `scheme://user:motdepasse@hote`.
@@ -119,6 +120,7 @@ mod tests {
             out,
             "DB_PASSWORD=[EXPURGE] API_KEY: \"[EXPURGE]\" token='[EXPURGE]' user=alice"
         );
+        assert_eq!(redact(&out), out);
         assert_eq!(
             redact("https://bob:s3cr3t@example.invalid/x"),
             "https://bob:[EXPURGE]@example.invalid/x"

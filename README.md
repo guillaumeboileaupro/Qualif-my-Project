@@ -55,11 +55,16 @@ qmp start <projet> <sha>                             # affiche le plan, n'exécu
 qmp approve <campagne> <empreinte-du-plan>
 qmp status <campagne> --wait
 qmp results <campagne>
+qmp export <campagne> --output campagne.zip          # archive relue et vérifiée
+qmp verify campagne.zip                              # hors ligne, sans serveur ni jeton
+qmp purge <campagne> campagne.zip [--keep-summary]   # suppression définitive
 ```
 
 Les mêmes opérations se font dans le dashboard, servi par `qmp-server` : ouvrir `http://127.0.0.1:8787`, puis coller le contenu du fichier `api-token` dont le serveur affiche le chemin. Le jeton reste dans l'onglet et s'efface à sa fermeture. Le dashboard montre aussi les étapes, les preuves et le patch vérifié d'une requalification.
 
+L'archive contient un rapport HTML lisible hors ligne, le résultat et la configuration en JSON, les preuves expurgées des secrets reconnus, les tests ajoutés et un manifeste SHA-256. Sans `qmp`, elle se vérifie après extraction par `sha256sum -c SHA256SUMS`. Elle n'est pas signée : ses empreintes prouvent l'intégrité, pas l'auteur.
+
 Le parcours du dashboard est testé dans un navigateur (`crates/api/tests/dashboard.rs`, `tests/dashboard/e2e.mjs`) : Chrome ou Chromium (`QMP_BROWSER` pour en choisir un) et Node. `QMP_REQUIRE_BROWSER=1` transforme leur absence en échec, comme en CI.
 
 ## Statut
-T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. Patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. T13 partie 1 fusionnée : serveur local `qmp-server` et CLI `qmp`. Partie 2 en revue : dashboard local. Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. Patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. T13 partie 1 fusionnée : serveur local `qmp-server` et CLI `qmp`. Partie 2 fusionnée : dashboard local. T14 partie 1 en revue : rapports HTML et JSON, archive ZIP vérifiable, purge. Suivre le plan ; aucun commit direct sur main ni push forcé.

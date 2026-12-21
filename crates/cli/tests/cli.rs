@@ -6,7 +6,7 @@ mod common;
 
 use std::{fs, net::SocketAddr, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
-use common::{Env, TOKEN, commit, env, silent_gateway};
+use common::{Env, TOKEN, commit, env, finished, silent_gateway};
 use serde_json::Value;
 
 /// Sert l'API courante de `env` sur un port libre.
@@ -147,4 +147,55 @@ async fn refusals_are_reported_and_the_token_stays_private() {
         .unwrap_or_else(|e| panic!("{e}"));
     let (ok, _, err) = cli.run(&["projects"]).await;
     assert!(!ok && err.contains("chmod 600"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_archive_is_exported_verified_and_required_to_purge() {
+    let mut cli = Cli::new().await;
+    let first = cli.env.app.clone();
+    let _silent = silent_gateway(&mut cli.env);
+    let silent = std::mem::replace(&mut cli.env.app, first);
+    let id = finished(&cli.env, &silent).await;
+    let other = finished(&cli.env, &silent).await;
+    let path = |name: &str| cli.env.tmp.path().join(name).display().to_string();
+    let (zip, foreign) = (path("a.zip"), path("b.zip"));
+
+    let out = cli.ok(&["export", &id, "--output", &zip]).await;
+    assert!(out.contains("exported") && out.contains(&zip), "{out}");
+    let mode = fs::metadata(&zip).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600));
+    // Un fichier existant n'est jamais remplacé.
+    let before = fs::read(&zip).unwrap_or_default();
+    let (ok, _, err) = cli.run(&["export", &other, "--output", &zip]).await;
+    assert!(!ok, "{err}");
+    assert_eq!(fs::read(&zip).unwrap_or_default(), before);
+
+    // Vérification sans serveur ni jeton.
+    let verify = Command::new(env!("CARGO_BIN_EXE_qmp"))
+        .args(["verify", &zip, "--token-file", "/nonexistent"])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = String::from_utf8_lossy(&verify.stdout);
+    assert!(verify.status.success() && text.contains(&id), "{text}");
+    let value = cli.json(&["verify", &zip]).await;
+    assert_eq!(value["manifest"]["campaign_id"], id.as_str());
+
+    // Archive abîmée ou d'une autre campagne : refusée, rien n'est supprimé.
+    let mut bytes = before.clone();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    let damaged = path("c.zip");
+    fs::write(&damaged, bytes).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!cli.run(&["verify", &damaged]).await.0);
+    assert!(!cli.run(&["purge", &id, &damaged]).await.0);
+    cli.ok(&["export", &other, "--output", &foreign]).await;
+    let (ok, _, err) = cli.run(&["purge", &id, &foreign]).await;
+    assert!(!ok && err.contains("autre campagne"), "{err}");
+    assert!(cli.ok(&["status", &id]).await.contains("exported"));
+
+    let out = cli.ok(&["purge", &id, &zip, "--keep-summary"]).await;
+    assert!(out.contains("purged") && out.contains("resume"), "{out}");
+    let (ok, _, err) = cli.run(&["export", &id, "--output", &path("d.zip")]).await;
+    assert!(!ok && err.contains("409"), "{err}");
+    assert!(cli.ok(&["status", &other]).await.contains("exported"));
 }

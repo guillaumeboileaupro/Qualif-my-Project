@@ -1,6 +1,6 @@
 // Une campagne : état, plan à approuver, progression en blocs, résultats, preuves et patch.
 
-import { get, post } from "/ui/api.js";
+import { download, get, post, remove, sha256 } from "/ui/api.js";
 import { action, clean, date, facts, h, list, raw, report, table } from "/ui/dom.js";
 
 export const STATES = {
@@ -199,6 +199,41 @@ function results(id, r) {
     h("p", { class: "muted" }, `Temps consommé : ${r.budget.used_seconds} s sur ${r.budget.allowed_seconds} s${r.budget.exhausted ? ", budget épuisé" : ""}.`));
 }
 
+function save(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  h("a", { href: url, download: filename }).click();
+  // Laisse au navigateur le temps d'ouvrir le fichier.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+/** Archive d'une campagne terminée, puis purge sur présentation du fichier enregistré. */
+function archive(c, refresh) {
+  const path = `/campaigns/${c.id}`;
+  const exporting = action(c.state === "exported" ? "Télécharger à nouveau l'archive" : "Exporter l'archive ZIP", async () => {
+    const blob = await download(`${path}/export`);
+    const digest = await sha256(blob);
+    save(blob, `qmp-${c.id}.zip`);
+    await post(`${path}/export`, { archive_sha256: digest });
+    report(`Archive exportée, SHA-256 ${digest}`);
+    await refresh();
+  }, "primary");
+  if (c.state !== "exported") return exporting;
+  const file = h("input", { type: "file", id: "archive", accept: ".zip" });
+  const keep = h("input", { type: "checkbox", id: "keep" });
+  return [exporting, h("details", { id: "purge" },
+    h("summary", null, "Supprimer définitivement cette campagne"),
+    h("div", { class: "body" },
+      h("p", null, "Le plan, les résultats et les preuves seront effacés de ce poste, sans retour possible. Seule l'archive que vous avez enregistrée les conservera."),
+      h("label", { for: "archive" }, "Archive enregistrée, à présenter pour confirmer"), file,
+      h("label", { class: "choice" }, keep, "Garder un résumé (identifiants, commit, périmètre, dates)"),
+      action("Supprimer définitivement", async () => {
+        if (!file.files.length) throw new Error("choisir l'archive enregistrée");
+        await remove(path, { archive_sha256: await sha256(file.files[0]), keep_summary: keep.checked });
+        report("Campagne supprimée");
+        await refresh();
+      }, "danger")))];
+}
+
 function actions(c, refresh) {
   const id = c.id;
   const approval = c.planning?.approval;
@@ -213,6 +248,7 @@ function actions(c, refresh) {
     action("Approuver ce plan et lancer", run("approve", { plan_sha256: c.planning.sha256 }), "primary")];
   if (c.state === "awaiting_approval") return approve();
   if (c.state === "paused") return approval?.required ? approve() : action("Reprendre", run("resume"), "primary");
+  if (c.state === "completed" || c.state === "exported") return archive(c, refresh);
   if (c.state !== "running") return null;
   const zone = h("div", { class: "row" });
   const ask = h("button", { type: "button", class: "do danger" }, "Annuler la campagne");
@@ -264,7 +300,10 @@ export async function campaignView(id, alive, show, main) {
       h("div", { id: "actions" }, actions(campaign, refresh)),
       steps(id, progress.steps),
       h("div", { id: "after-steps" }, result && results(id, result)),
-      !planning ? h("p", { class: "empty" }, "Plan supprimé par la purge.")
+      !planning ? [h("p", { class: "empty" }, "Contenu supprimé par la purge."), campaign.summary && facts([
+        ["Résumé conservé", `commit ${campaign.summary.commit_sha}`],
+        ["Campagne créée", date(campaign.summary.created_at)], ["Exportée", date(campaign.summary.exported_at)],
+        ["Supprimée", date(campaign.summary.purged_at)], ["Manifeste exporté", campaign.summary.export_manifest_sha256]])]
         : planning.approval.required ? h("section", null, h("h2", null, "Plan à approuver"), planBody)
           : h("section", null, h("h2", null, "Plan approuvé"), h("details", null, h("summary", null, "Contrôles, outils et permissions"), h("div", { class: "body" }, planBody))));
     return campaign.state;

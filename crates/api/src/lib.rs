@@ -3,12 +3,12 @@
 //! Garde-fous en place dès T02 (SECURITY.md) : jeton local comparé en temps constant,
 //! refus des origines navigateur non autorisées, limite de taille, `Content-Type` JSON obligatoire,
 //! validation JSON Schema puis typage strict, erreurs sans écho du contenu reçu.
-//! Export et suppression de campagne répondent `501 not_implemented` jusqu'à T14.
 
 mod campaigns;
 mod dashboard;
 mod error;
 mod execution;
+mod exports;
 mod projects;
 mod validation;
 
@@ -16,7 +16,7 @@ use std::{fmt, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::Response,
@@ -27,7 +27,6 @@ use qmp_contracts::{
     api::{ErrorCode, Health},
 };
 use subtle::ConstantTimeEq;
-use uuid::Uuid;
 
 pub use error::Failure;
 
@@ -108,7 +107,7 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
         )
         .route(
             "/v1/campaigns/{id}",
-            get(campaigns::get).delete(campaign_op),
+            get(campaigns::get).delete(exports::purge),
         )
         .route("/v1/campaigns/{id}/plan", post(campaigns::revise))
         .route(
@@ -129,7 +128,10 @@ pub fn router(config: ApiConfig, storage: Arc<qmp_storage::Storage>) -> Result<R
             "/v1/campaigns/{id}/artifacts/{sha256}",
             get(campaigns::artifact),
         )
-        .route("/v1/campaigns/{id}/export", get(campaign_op))
+        .route(
+            "/v1/campaigns/{id}/export",
+            get(exports::download).post(exports::record),
+        )
         .fallback(|| async {
             Failure::new(
                 StatusCode::NOT_FOUND,
@@ -194,23 +196,4 @@ async fn health() -> Json<Health> {
         status: "ok".to_owned(),
         api_version: qmp_contracts::CONTRACT_VERSION.to_owned(),
     })
-}
-
-fn not_implemented(task: &str) -> Failure {
-    Failure::new(
-        StatusCode::NOT_IMPLEMENTED,
-        ErrorCode::NotImplemented,
-        &format!("operation prevue en {task}"),
-    )
-}
-
-async fn campaign_op(Path(id): Path<String>) -> Failure {
-    if Uuid::parse_str(&id).is_err() {
-        return Failure::new(
-            StatusCode::NOT_FOUND,
-            ErrorCode::NotFound,
-            "campagne inconnue",
-        );
-    }
-    not_implemented("T14")
 }

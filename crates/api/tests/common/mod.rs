@@ -13,10 +13,11 @@ use std::{
 use axum::{
     Router,
     body::Body,
-    http::{Method, Request, StatusCode, header},
+    http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
 use qmp_api::{ApiConfig, ApiToken, router};
+use qmp_contracts::{api::CampaignId, gateway::StepId, result::CampaignResult};
 use qmp_gateway::{
     git::{GitConfig, GitOps},
     server,
@@ -228,4 +229,111 @@ pub async fn registered(env: &Env) -> (String, String) {
 
 pub fn doc(path: &str, kind: &str, provenance: &str, content: &str) -> Value {
     json!({"path": path, "kind": kind, "provenance": provenance, "content": content})
+}
+
+/// Campagne créée et approuvée, dans l'état où la laisse la passerelle de `app`.
+pub async fn launched(env: &Env, app: &Router) -> String {
+    let body = json!({"source": {"kind": "local", "path": env.repo}, "git_ref": "main"});
+    let (status, project) = post(&env.app, "/v1/projects", &body).await;
+    assert!(status.is_success(), "{project}");
+    let body = json!({"project_id": project["id"], "commit_sha": project["commit_sha"],
+                      "scope": {"mode": "automatic"}});
+    let (status, campaign) = post(&env.app, "/v1/campaigns", &body).await;
+    assert!(status.is_success(), "{campaign}");
+    let id = campaign["id"].as_str().unwrap_or_default().to_owned();
+    let approve = json!({"plan_sha256": campaign["planning"]["sha256"]});
+    let (status, body) = post(app, &format!("/v1/campaigns/{id}/approve"), &approve).await;
+    assert!(status.is_success(), "{body}");
+    id
+}
+
+pub fn python_project(env: &Env) {
+    commit(
+        &env.repo,
+        &[
+            ("pyproject.toml", "[project]\nname = \"x\"\n"),
+            ("tests/test_x.py", "def test_x(): pass\n"),
+        ],
+    );
+}
+
+pub fn parsed(id: &str) -> CampaignId {
+    serde_json::from_value(json!(id)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Enregistre une preuve par une étape terminée et renvoie son empreinte.
+pub async fn evidence(env: &Env, id: &str, step: &str) -> String {
+    let id = parsed(id);
+    let step = StepId::try_from(step.to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let storage = &env.storage;
+    let bytes = br#"{"note":"preuve de test"}"#.as_slice();
+    let digest = storage.put_artifact(id, bytes).await;
+    let digest = digest.unwrap_or_else(|e| panic!("{e}"));
+    let begun = storage.begin_step(id, &step).await;
+    begun.unwrap_or_else(|e| panic!("{e}"));
+    let done = storage
+        .complete_step(id, &step, std::slice::from_ref(&digest))
+        .await;
+    done.unwrap_or_else(|e| panic!("{e}"));
+    digest.as_str().to_owned()
+}
+
+/// Résultat de campagne dont les textes, issus d'un dépôt, sont hostiles.
+pub fn hostile_result(id: &str, digest: &str) -> CampaignResult {
+    let fixtures = "../../tests/fixtures/contracts/valid";
+    let read = |name: &str| -> Value {
+        let path = format!("{}/{fixtures}/{name}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let mut result = read("campaign-result.comparison.json");
+    let hostile = "<img src=x onerror=window.pwned=1>";
+    result["campaign_id"] = json!(id);
+    let control = &mut result["controls"][0];
+    control["justification"] = json!(hostile);
+    control["anomalies"][0]["finding"]["message"] = json!(format!("{hostile} avant\u{202e}après"));
+    result["requirements"][0]["text"] = json!(format!("{hostile}{}", "x".repeat(300)));
+    result["ai"] = read("campaign-result.ai-advice.json")["ai"].clone();
+    result["ai"]["assessments"][0]["primary"]["answer"] = json!({
+        "opinion": "likely_false_positive", "rationale": hostile, "next_check": hostile});
+    // Preuves réellement enregistrées, pour que la campagne soit exportable.
+    result["controls"][0]["evidence"] = json!([digest]);
+    result["controls"][1]["evidence"] = json!([digest]);
+    result["ai"]["assessments"][0]["primary"]["evidence"] = json!(digest);
+    serde_json::from_value(result).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Campagne terminée, avec une preuve réelle et des textes hostiles. `app` : passerelle muette.
+pub async fn finished(env: &Env, app: &Router) -> String {
+    let id = launched(env, app).await;
+    let digest = evidence(env, &id, "proof").await;
+    let result = hostile_result(&id, &digest);
+    let stored = env.storage.complete_campaign(parsed(&id), &result);
+    stored.await.unwrap_or_else(|e| panic!("{e}"));
+    id
+}
+
+/// Corps brut d'une réponse et ses en-têtes.
+pub async fn raw(app: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let request = Request::get(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let response = app.clone().oneshot(request).await;
+    let (parts, body) = response.unwrap_or_else(|e| match e {}).into_parts();
+    let body = body.collect().await.unwrap_or_else(|e| panic!("{e}"));
+    (parts.status, parts.headers, body.to_bytes().to_vec())
+}
+
+/// Archive d'export vérifiée, et son empreinte.
+pub async fn exported(app: &Router, id: &str) -> (qmp_report::Verified, Vec<u8>) {
+    let (status, _, bytes) = raw(app, &format!("/v1/campaigns/{id}/export")).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let verified = qmp_report::verify(&bytes).unwrap_or_else(|e| panic!("{e}"));
+    (verified, bytes)
 }

@@ -6,11 +6,11 @@ use std::{
     time::Duration,
 };
 
-use qmp_contracts::api::ApiError;
+use qmp_contracts::api::{ApiError, MAX_EXPORT_BYTES};
 use serde_json::Value;
 
 /// Réponse lue au plus.
-const MAX_RESPONSE: u64 = 64 << 20;
+const MAX_RESPONSE: u64 = MAX_EXPORT_BYTES as u64 + (1 << 20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Enregistrer un dépôt peut demander un clonage (15 min au plus côté passerelle).
 const READ_TIMEOUT: Duration = Duration::from_mins(16);
@@ -46,14 +46,32 @@ impl Client {
         self.request("POST", path, Some(body))
     }
 
+    /// # Errors
+    /// Comme [`Self::get`].
+    pub fn delete(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.request("DELETE", path, Some(body))
+    }
+
+    /// Corps brut d'une réponse.
+    ///
+    /// # Errors
+    /// Comme [`Self::get`].
+    pub fn download(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.send("GET", path, None)
+    }
+
     fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        serde_json::from_slice(&self.send(method, path, body)?)
+            .map_err(|_| "reponse du serveur illisible".to_owned())
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Vec<u8>, String> {
         let raw = self
             .exchange(method, path, body)
             .map_err(|e| format!("serveur {} injoignable : {e}", self.addr))?;
         let (status, body) = parse(&raw).ok_or("reponse du serveur illisible")?;
         if (200..300).contains(&status) {
-            return serde_json::from_slice(body)
-                .map_err(|_| "reponse du serveur illisible".to_owned());
+            return Ok(body.to_vec());
         }
         Err(match serde_json::from_slice::<ApiError>(body) {
             Ok(e) if e.fields.is_empty() => format!("{} ({status})", e.message),

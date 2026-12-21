@@ -45,7 +45,7 @@ bdi { unicode-bidi: isolate; }
 .bar nav a[aria-current] { border-bottom-color: var(--indicator); color: var(--accent); font-weight: 700; }
 .skip { position: fixed; z-index: 9; top: 0.5rem; left: 0.5rem; padding: 0.75rem; color: var(--on-fill); background: var(--fill); transform: translateY(-200%); }
 .skip:focus { transform: none; }
-#message { max-width: none; margin: 0; padding: 0; }
+#message { max-width: none; overflow-wrap: anywhere; margin: 0; padding: 0; }
 #message:not(:empty) { padding: 0.6rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--soft); }
 #message.error { color: var(--fail); background: var(--fail-bg); }
 main { max-width: 80rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
@@ -103,6 +103,8 @@ details[open] > summary::before { content: "-"; }
 summary:hover { background: var(--soft); }
 fieldset > div + div { margin-top: 0.75rem; }
 .after { margin-top: 0.75rem; }
+#purge { margin-top: 1rem; }
+input::file-selector-button { font: inherit; }
 .body > :last-child { margin-bottom: 0; }
 .body { padding: 0.5rem 0.9rem 1rem; border-top: 1px solid var(--line); }
 dl { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0.35rem 1rem; margin: 0 0 1rem; }

@@ -1238,6 +1238,7 @@ dependencies = [
  "qmp-domain",
  "qmp-engine",
  "qmp-gateway",
+ "qmp-report",
  "qmp-runner",
  "qmp-storage",
  "serde",
@@ -1265,6 +1266,7 @@ dependencies = [
  "qmp-contracts",
  "qmp-domain",
  "qmp-gateway",
+ "qmp-report",
  "qmp-runner",
  "qmp-storage",
  "serde",
@@ -1291,6 +1293,7 @@ dependencies = [
 name = "qmp-domain"
 version = "0.0.1"
 dependencies = [
+ "regex",
  "schemars",
  "serde",
  "serde_json",
@@ -1334,12 +1337,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "qmp-report"
+version = "0.0.1"
+dependencies = [
+ "qmp-contracts",
+ "qmp-domain",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "qmp-runner"
 version = "0.0.1"
 dependencies = [
  "qmp-contracts",
  "qmp-domain",
- "regex",
  "serde_json",
  "tempfile",
  "thiserror",

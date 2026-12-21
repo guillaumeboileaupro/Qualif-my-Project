@@ -32,6 +32,17 @@
     },
     "state": {
       "$ref": "#/$defs/CampaignState"
+    },
+    "summary": {
+      "description": "Résumé gardé après la purge, sur choix de l'utilisateur.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PurgeSummary"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,
@@ -693,6 +704,54 @@
       "additionalProperties": false,
       "required": [
         "tool"
+      ]
+    },
+    "PurgeSummary": {
+      "description": "Ce qui reste d'une campagne purgée si l'utilisateur a demandé un résumé.",
+      "type": "object",
+      "properties": {
+        "campaign_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/CommitSha"
+        },
+        "created_at": {
+          "description": "Secondes Unix (UTC).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "export_manifest_sha256": {
+          "description": "Empreinte du manifeste de l'archive exportée.",
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "exported_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "project_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "purged_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "scope": {
+          "$ref": "#/$defs/CampaignScope"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "campaign_id",
+        "project_id",
+        "commit_sha",
+        "scope",
+        "created_at",
+        "export_manifest_sha256",
+        "exported_at",
+        "purged_at"
       ]
     },
     "RelativeDocPath": {
