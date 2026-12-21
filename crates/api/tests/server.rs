@@ -3,10 +3,12 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use qmp_contracts::local;
@@ -86,6 +88,38 @@ fn the_server_creates_a_private_token_and_keeps_it() {
     let (_server, addr) = start(&data);
     assert_eq!(local::read_token(&file).ok().as_deref(), Some(&*token));
     assert_eq!(status(&addr, &token), "200");
+}
+
+/// Lancé par un programme qui ne lit pas ses messages, ou plus : le serveur sert quand même.
+#[test]
+fn closed_outputs_do_not_stop_the_server() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let data = tmp.path().join("data");
+    // Port libre d'une adresse de boucle locale propre à ce test : l'adresse ne peut pas être lue
+    // sur la sortie.
+    let free = TcpListener::bind("127.77.0.1:0").and_then(|l| l.local_addr());
+    let addr = free.unwrap_or_else(|e| panic!("{e}")).to_string();
+    let closed = || {
+        let (reader, writer) = std::io::pipe().unwrap_or_else(|e| panic!("{e}"));
+        drop(reader);
+        writer
+    };
+    let child = command(&data, &addr)
+        .stdout(closed())
+        .stderr(closed())
+        .spawn();
+    let mut server = Server(child.unwrap_or_else(|e| panic!("{e}")));
+    let limit = Instant::now() + Duration::from_secs(20);
+    while TcpStream::connect(&addr).is_err() {
+        let ended = server.0.try_wait().unwrap_or_else(|e| panic!("{e}"));
+        assert!(ended.is_none() && Instant::now() < limit, "{ended:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let token = local::read_token(&data.join(local::TOKEN_FILE)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(status(&addr, &token), "200");
+    // Une erreur de lancement garde son code, même sans personne pour lire le message.
+    let refused = command(&data, "0.0.0.0:0").stderr(closed()).status();
+    assert_eq!(refused.ok().and_then(|s| s.code()), Some(1));
 }
 
 #[test]
