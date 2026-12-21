@@ -15,7 +15,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
-use common::{Env, assert_valid, commit, doc, env_with, get, post, registered, settled};
+use common::{Env, assert_valid, commit, doc, env_with, exported, get, post, registered, settled};
 use qmp_adapters::python;
 use qmp_contracts::gateway::ArtifactRef;
 use qmp_domain::ImageDigest;
@@ -498,6 +498,23 @@ async fn a_candidate_patch_is_requalified_compared_and_exported_only_if_it_impro
         patch["files"][0]["base_sha256"],
         plan["patch"]["files"][0]["base_sha256"]
     );
+    // L'archive d'une campagne réelle porte le patch vérifié, les tests du lot et les preuves.
+    let (archive, _) = exported(&env.app, &id).await;
+    let files: Vec<String> = archive
+        .manifest
+        .files
+        .into_iter()
+        .map(|f| f.path.into())
+        .collect();
+    for name in ["patch/calc.py", "tests/1/tests/test_extra.py"] {
+        assert!(files.iter().any(|f| f == name), "{name} : {files:?}");
+    }
+    for control in result["controls"].as_array().into_iter().flatten() {
+        for sha in control["evidence"].as_array().into_iter().flatten() {
+            let name = format!("evidence/{}.json", sha.as_str().unwrap_or_default());
+            assert!(files.contains(&name), "{name}");
+        }
+    }
     // Une requalification ne se requalifie pas ; une campagne sans patch n'exporte rien.
     let (status, _) = post(
         &env.app,
@@ -515,6 +532,14 @@ async fn a_candidate_patch_is_requalified_compared_and_exported_only_if_it_impro
     assert_eq!(status, StatusCode::CREATED, "{candidate}");
     let (id, result) = completed(&env, &candidate).await;
     assert_eq!(result["comparison"]["outcome"], "weakens", "{result}");
+    // Ce patch-là ne sort pas non plus par l'archive.
+    let (archive, _) = exported(&env.app, &id).await;
+    let mut names = archive
+        .manifest
+        .files
+        .iter()
+        .map(|f| String::from(f.path.clone()));
+    assert!(!names.any(|n| n.starts_with("patch/")));
     let (status, _) = get(&env.app, &export(&id)).await;
     assert_eq!(status, StatusCode::CONFLICT);
     // Le dépôt n'a jamais changé.

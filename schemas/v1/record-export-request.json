@@ -1,0 +1,24 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/record-export-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RecordExportRequest",
+  "description": "`POST /v1/campaigns/{id}/export` : le client a reçu et vérifié l'archive de cette empreinte.",
+  "type": "object",
+  "properties": {
+    "archive_sha256": {
+      "$ref": "#/$defs/ArtifactRef"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "archive_sha256"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

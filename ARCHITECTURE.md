@@ -20,7 +20,7 @@ flowchart TD
 ```
 
 ## Modules proposés
-crates/domain (types et invariants), contracts (DTO API v1, protocole passerelle, JSON Schema), engine (planification, checkpoints, verdicts), adapters (détection et outils), runner (Docker), ai (fournisseurs et budgets), storage (SQLx et fichiers), api, cli, gateway (passerelle hôte, décision D2) ; frontend/, skills/, schemas/, tests/fixtures/, docs/. Une application principale et CLI légère, pas de duplication métier.
+crates/domain (types et invariants), contracts (DTO API v1, protocole passerelle, JSON Schema), engine (planification, checkpoints, verdicts), adapters (détection et outils), runner (Docker), ai (fournisseurs et budgets), storage (SQLx et fichiers), report (rapports et archive), api, cli, gateway (passerelle hôte, décision D2) ; frontend/, skills/, schemas/, tests/fixtures/, docs/. Une application principale et CLI légère, pas de duplication métier.
 
 ## Frontière hôte / conteneurs
 Application dans Docker, port lié à 127.0.0.1. Passerelle hôte minimale à étudier pour Git, CLI IA authentifiées et lancement Docker ; pas de socket Docker brut dans les conteneurs de qualification. Une passerelle ne doit accepter que des opérations typées et autorisées, jamais des commandes shell arbitraires. Vérifier faisabilité et modèle de menace avant implémentation. Les identifiants restent côté hôte. Ollama peut être local, sans GPU. Aucun support natif Windows.
@@ -272,7 +272,7 @@ Implémenté en T13, partie 1 (serveur local et CLI) :
 - **Listes** : `GET /v1/projects` et `GET /v1/campaigns`, 200 éléments au plus, du plus récent au plus ancien ; `truncated` signale une liste incomplète.
 - **CLI** `qmp` : `register`, `projects`, `start`, `campaigns`, `status [--wait]`, `approve`, `resume`, `cancel`, `results`. Client HTTP de la boucle locale, sans logique métier. `start` affiche le plan complet et rien ne s'exécute avant `approve <campagne> <empreinte>`. `--json` donne la réponse complète.
 - **Textes non fiables** : caractères de contrôle et de direction remplacés à l'affichage et échappés en JSON ; un dépôt ne peut pas piloter le terminal.
-- **Limites** : documents, lots de tests et patchs passent par l'API (skill), pas par la CLI ; export et purge arrivent avec T14 ; écoute dans un conteneur à traiter avec l'installation Docker (T15).
+- **Limites** : documents, lots de tests et patchs passent par l'API (skill), pas par la CLI ; écoute dans un conteneur à traiter avec l'installation Docker (T15).
 
 Implémenté en T13, partie 2 (dashboard local) :
 - **Pages** (`frontend/`, `crates/api/src/dashboard.rs`) : HTML, CSS et modules JS natifs, sans framework ni étape de construction (décision D4 de T01), embarqués dans `qmp-server`. Publiques mais sans donnée : tout vient de l'API, avec le jeton saisi par l'utilisateur et gardé dans `sessionStorage`. Seules origines navigateur admises : l'adresse du serveur et `localhost` sur le même port.
@@ -281,10 +281,19 @@ Implémenté en T13, partie 2 (dashboard local) :
 - **Progression** : un bloc par étape réellement enregistrée ; aucun pourcentage, le total n'est pas connu d'avance.
 - **Étapes et preuves** : `GET /v1/campaigns/{id}/steps` et `GET /v1/campaigns/{id}/artifacts/{sha256}`. Une empreinte qui n'appartient pas à la campagne répond 404.
 - **Identité** : tokens de Forge-my-Project, accent bleu clair, thèmes clair et sombre selon le système, JetBrains Mono embarquée (OFL, `frontend/fonts/OFL.txt`).
-- **Limites** : révision du plan, documents, lots de tests et soumission de patchs passent par l'API ; export et purge arrivent avec T14 ; parcours testé dans Chromium seulement.
+- **Limites** : révision du plan, documents, lots de tests et soumission de patchs passent par l'API ; parcours testé dans Chromium seulement.
+
+Implémenté en T14, partie 1 (export et purge) :
+- **Archive** (`crates/report`, fonction pure) : `report.html`, `report.json`, `plan.json` (configuration et versions), `steps.json`, `evidence/`, `tests/` (lots ajoutés), `patch/` (seulement s'il est jugé `improves`), `SHA256SUMS` et `manifest.json`. Le chemin local du dépôt n'y figure pas.
+- **ZIP canonique** : sans compression, sans date, ordre fixe. La même campagne donne toujours les mêmes octets, ce qui permet au serveur de reconnaître l'archive par sa seule empreinte. La vérification reconstruit l'archive et compare chaque octet, puis chaque fichier au manifeste : données ajoutées, doublons, chemins dangereux et compression piégée sont refusés. Rien n'est extrait.
+- **Expurgation** : tous les textes repassent par l'expurgation des secrets reconnus (`crates/domain/src/redact.rs`), y compris avis IA, documents cités et tests ajoutés ; le manifeste signale chaque fichier modifié (`redacted`).
+- **Rapport HTML** : hors ligne, sans script ni ressource externe ; tout texte est échappé.
+- **Export** : `GET /v1/campaigns/{id}/export` ne change rien. `POST` sur la même adresse l'enregistre, si l'empreinte présentée est celle que le serveur recalcule (`completed` -> `exported`). `qmp export` relit le fichier écrit avant de l'envoyer ; le dashboard calcule l'empreinte des octets reçus.
+- **Purge** : `DELETE /v1/campaigns/{id}` exige l'empreinte de l'archive ; la CLI et le dashboard la calculent sur le fichier que l'utilisateur présente. Suppression définitive des lignes et fichiers que rien d'autre n'utilise ; résumé gardé seulement sur demande.
+- **Limites** : archive non signée (gestion de clé à décider, partie 2) ; PDF, JUnit XML et SARIF en partie 2 ; 256 Mio au plus ; une nouvelle version de l'application peut produire une archive différente, il faut alors réexporter avant de purger ; l'expurgation ne connaît que les formats de secrets reconnus et peut masquer un texte anodin ; le projet, ses documents et l'instantané du dépôt gardé par la passerelle ne sont pas supprimés par la purge d'une campagne.
 
 ## Contrats REST proposés
-POST et GET /v1/projects ; POST /v1/projects/{id}/documents ; POST et GET /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/results (T10) ; POST /v1/campaigns/{id}/supplements, POST /v1/campaigns/{id}/requalifications et GET /v1/campaigns/{id}/patch (T12) ; GET /v1/campaigns/{id}/steps et GET /v1/campaigns/{id}/artifacts/{sha256} (T13) ; GET /v1/campaigns/{id}/export ; DELETE /v1/campaigns/{id}. JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
+POST et GET /v1/projects ; POST /v1/projects/{id}/documents ; POST et GET /v1/campaigns ; GET /v1/campaigns/{id} ; POST /v1/campaigns/{id}/plan (T05) ; POST /v1/campaigns/{id}/approve ; POST /v1/campaigns/{id}/resume ; POST /v1/campaigns/{id}/cancel ; GET /v1/campaigns/{id}/results (T10) ; POST /v1/campaigns/{id}/supplements, POST /v1/campaigns/{id}/requalifications et GET /v1/campaigns/{id}/patch (T12) ; GET /v1/campaigns/{id}/steps et GET /v1/campaigns/{id}/artifacts/{sha256} (T13) ; GET et POST /v1/campaigns/{id}/export, DELETE /v1/campaigns/{id} (T14). JSON Schema versionné, authentification locale, limites de taille, idempotence pour ingestion et lancement. Les contrats exacts sont à valider dans T02.
 
 ## Adaptateurs
 Interface detect/plan/run/normalize. Python : pytest/coverage, pip-audit, Bandit ; JS/TS : scripts de test existants, couverture native, audit dépendances ; Rust : cargo test, cargo audit, couverture compatible. Outils candidats, pas de versions ni disponibilité garanties. Réutiliser les outils existants, tests de mutation et benchmarks ciblés selon support. Pas de commande issue de l'IA exécutée sans validation structurée.

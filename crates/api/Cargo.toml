@@ -16,6 +16,7 @@ qmp-domain.workspace = true
 qmp-gateway.workspace = true
 qmp-storage.workspace = true
 qmp-engine.workspace = true
+qmp-report.workspace = true
 qmp-ai.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "signal", "time"] }
 sha2.workspace = true

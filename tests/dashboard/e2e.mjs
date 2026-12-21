@@ -205,6 +205,29 @@ async function results() {
   problems.splice(0, problems.length, ...problems.filter((p) => !p.includes("TrustedHTML")));
 }
 
+async function purge() {
+  // Le fichier téléchargé est intercepté : c'est lui, et non une copie du serveur, qui est présenté.
+  await js(`{ const create = URL.createObjectURL; URL.createObjectURL = (blob) => { window.saved = blob; return create.call(URL, blob); }; }`);
+  await click("Exporter l'archive ZIP");
+  await title("exportée");
+  assert.equal(await js("window.saved.type"), "application/zip");
+  await js(`document.querySelector("#purge summary").click()`);
+  await layout("purge");
+  await click("Supprimer définitivement");
+  await sees("choisir l'archive enregistrée");
+  const present = (content) => js(`{ const t = new DataTransfer(); t.items.add(new File([${content}], "a.zip")); document.querySelector("#archive").files = t.files; }`);
+  await present(`"autre"`);
+  await click("Supprimer définitivement");
+  await sees("n'est pas l'export actuel");
+  await title("exportée");
+  await present("window.saved");
+  await js(`document.querySelector("#keep").click()`);
+  await click("Supprimer définitivement");
+  await title("purgée");
+  await sees("Résumé conservé");
+  assert.equal(await js(`document.querySelector("#results") === null`), true);
+}
+
 let code = 0;
 try {
   const { targetInfos } = await send("Target.getTargets");
@@ -214,6 +237,7 @@ try {
   await journey();
   await cancellation();
   await results();
+  await purge();
   assert.deepEqual(problems, []);
   const origins = new Set([...requests].filter((u) => u.startsWith("http")).map((u) => new URL(u).origin));
   assert.deepEqual([...origins].sort(), [cfg.url, cfg.silent_url].sort());

@@ -76,6 +76,18 @@ pub fn all_schemas() -> Vec<(&'static str, Schema)> {
             schema_for::<api::PatchExport>("patch-export"),
         ),
         (
+            "record-export-request",
+            schema_for::<api::RecordExportRequest>("record-export-request"),
+        ),
+        (
+            "purge-request",
+            schema_for::<api::PurgeRequest>("purge-request"),
+        ),
+        (
+            "export-manifest",
+            schema_for::<api::ExportManifest>("export-manifest"),
+        ),
+        (
             "supplement-request",
             schema_for::<api::SupplementRequest>("supplement-request"),
         ),

@@ -15,7 +15,7 @@
 //!   les étapes suivantes la reçoivent en lecture seule et la restaurent dans leur tmpfs.
 
 pub mod args;
-pub mod redact;
+pub use qmp_domain::redact;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

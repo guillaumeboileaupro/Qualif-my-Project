@@ -1,6 +1,7 @@
 //! CLI Linux légère `qmp` (F12) : client de l'API locale, le même moteur que le web. Elle ne décide
 //! rien : elle envoie les demandes et affiche les réponses.
 
+mod archive;
 mod http;
 mod render;
 mod schemas;
@@ -60,6 +61,24 @@ enum Command {
     Cancel { campaign: Uuid },
     /// Résultats d'une campagne terminée.
     Results { campaign: Uuid },
+    /// Écrit l'archive ZIP d'une campagne terminée, la relit et enregistre l'export.
+    Export {
+        campaign: Uuid,
+        /// Fichier à créer [défaut : `qmp-<campagne>.zip`] ; jamais remplacé.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Vérifie une archive, sans serveur ni jeton.
+    Verify { archive: PathBuf },
+    /// Supprime définitivement une campagne exportée, sur présentation de son archive.
+    Purge {
+        campaign: Uuid,
+        /// Archive de cette campagne : elle est revérifiée avant toute suppression.
+        archive: PathBuf,
+        /// Garde un résumé (identifiants, commit, périmètre, dates).
+        #[arg(long)]
+        keep_summary: bool,
+    },
     /// Contrats JSON Schema.
     Schema {
         #[command(subcommand)]
@@ -141,11 +160,15 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
-    if let Command::Schema { action } = &cli.command {
-        return match action {
-            SchemaAction::Export { dir } => schemas::export(dir),
-            SchemaAction::Check { dir } => schemas::check(dir),
-        };
+    match &cli.command {
+        Command::Schema { action } => {
+            return match action {
+                SchemaAction::Export { dir } => schemas::export(dir),
+                SchemaAction::Check { dir } => schemas::check(dir),
+            };
+        }
+        Command::Verify { archive } => return archive::check(archive, cli.json),
+        _ => {}
     }
     let file = cli
         .token_file
@@ -155,7 +178,7 @@ fn run(cli: Cli) -> Result<(), String> {
     let client = Client::new(cli.server, token)?;
     let show = Show { json: cli.json };
     match cli.command {
-        Command::Schema { .. } => Ok(()),
+        Command::Schema { .. } | Command::Verify { .. } => Ok(()),
         Command::Register(r) => register(&client, &show, r),
         Command::Projects => show.print(client.get("/v1/projects")?, render::projects),
         Command::Start(s) => {
@@ -184,6 +207,12 @@ fn run(cli: Cli) -> Result<(), String> {
             client.get(&format!("/v1/campaigns/{campaign}/results"))?,
             render::result,
         ),
+        Command::Export { campaign, output } => archive::export(&client, &show, campaign, output),
+        Command::Purge {
+            campaign,
+            archive,
+            keep_summary,
+        } => archive::purge(&client, &show, campaign, &archive, keep_summary),
     }
 }
 

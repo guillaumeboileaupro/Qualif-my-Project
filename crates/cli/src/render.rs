@@ -100,6 +100,9 @@ pub fn campaign(c: &Campaign) -> String {
     let _ = writeln!(out, "campagne {}", c.id.0);
     let _ = writeln!(out, "etat     {}", word(&c.state));
     let _ = writeln!(out, "commit   {}", c.commit_sha.as_str());
+    if let Some(s) = &c.summary {
+        let _ = writeln!(out, "resume   {}", word(s));
+    }
     let Some(planning) = &c.planning else {
         return out;
     };

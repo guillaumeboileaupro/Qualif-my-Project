@@ -55,14 +55,14 @@ fn not_found() -> Failure {
     )
 }
 
-fn campaign_id(raw: &str) -> Result<CampaignId, Failure> {
+pub(crate) fn campaign_id(raw: &str) -> Result<CampaignId, Failure> {
     Uuid::parse_str(raw)
         .map(CampaignId)
         .map_err(|_| not_found())
 }
 
 /// Erreur de stockage d'une opération de campagne, en réponse API.
-fn campaign_failure(error: StorageError) -> Failure {
+pub(crate) fn campaign_failure(error: StorageError) -> Failure {
     match error {
         StorageError::NotFound(_) => not_found(),
         StorageError::WrongState { .. } | StorageError::Transition(_) => Failure::new(
@@ -154,7 +154,13 @@ async fn plan_for(
 
 /// Vue publique : campagne, plan courant et état d'approbation (absents après purge).
 async fn view(state: &AppState, record: CampaignRecord) -> Result<Campaign, Failure> {
+    let mut summary = None;
     let planning = if record.state == CampaignState::Purged {
+        let kept = state.storage.campaign_summary(record.id).await;
+        summary = kept
+            .map_err(campaign_failure)?
+            .map(|s| serde_json::from_value(s).map_err(|_| internal()))
+            .transpose()?;
         None
     } else {
         let stored = state
@@ -179,10 +185,11 @@ async fn view(state: &AppState, record: CampaignRecord) -> Result<Campaign, Fail
         scope: record.scope,
         state: record.state,
         planning,
+        summary,
     })
 }
 
-async fn current(state: &AppState, id: CampaignId) -> Result<Campaign, Failure> {
+pub(crate) async fn current(state: &AppState, id: CampaignId) -> Result<Campaign, Failure> {
     let record = state.storage.campaign(id).await.map_err(campaign_failure)?;
     view(state, record).await
 }
@@ -345,7 +352,7 @@ fn patch_failure(error: &PatchError) -> Failure {
     .with_fields(vec!["/files".to_owned()])
 }
 
-fn invalid_state(message: &str) -> Failure {
+pub(crate) fn invalid_state(message: &str) -> Failure {
     Failure::new(StatusCode::CONFLICT, ErrorCode::InvalidState, message)
 }
 
@@ -504,7 +511,7 @@ pub async fn resume(
 
 /// Mène une opération à son terme même si le client se déconnecte : un changement d'état en base
 /// ne doit jamais rester sans l'exécution ou l'arrêt qui l'accompagne.
-async fn uninterrupted<T: Send + 'static>(
+pub(crate) async fn uninterrupted<T: Send + 'static>(
     operation: impl Future<Output = Result<T, Failure>> + Send + 'static,
 ) -> Result<T, Failure> {
     tokio::spawn(operation).await.map_err(|_| internal())?

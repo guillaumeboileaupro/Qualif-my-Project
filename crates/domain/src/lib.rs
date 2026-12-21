@@ -27,6 +27,7 @@ macro_rules! string_schema {
 mod campaign;
 mod ids;
 mod paths;
+pub mod redact;
 
 pub use campaign::{Axis, CampaignMode, CampaignState, ControlStatus, TransitionError};
 pub use ids::{CommitSha, GitRef, ImageDigest, RepoSlug};

@@ -1,0 +1,28 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/purge-request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PurgeRequest",
+  "description": "`DELETE /v1/campaigns/{id}` : suppression définitive, confirmée par l'empreinte de l'archive\nque l'utilisateur détient.",
+  "type": "object",
+  "properties": {
+    "archive_sha256": {
+      "$ref": "#/$defs/ArtifactRef"
+    },
+    "keep_summary": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "archive_sha256"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

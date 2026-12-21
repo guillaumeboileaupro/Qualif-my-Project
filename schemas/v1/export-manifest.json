@@ -1,0 +1,90 @@
+{
+  "$id": "https://qualif-my-project.local/schemas/v1/export-manifest.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExportManifest",
+  "description": "`manifest.json` d'une archive : tous ses autres fichiers, dans l'ordre. Une empreinte prouve\nl'intégrité, pas l'auteur : le manifeste n'est pas signé.",
+  "type": "object",
+  "properties": {
+    "campaign_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "commit_sha": {
+      "$ref": "#/$defs/CommitSha"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ManifestFile"
+      }
+    },
+    "format_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "generator_version": {
+      "description": "Version de Qualif-my-Project qui a produit l'archive.",
+      "type": "string"
+    },
+    "plan_sha256": {
+      "$ref": "#/$defs/ArtifactRef"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "generator_version",
+    "campaign_id",
+    "commit_sha",
+    "plan_sha256",
+    "files"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "CommitSha": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 40,
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "ManifestFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/RelativeDocPath"
+        },
+        "redacted": {
+          "description": "Un secret reconnu a été retiré : le contenu diffère de l'original.",
+          "type": "boolean"
+        },
+        "sha256": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "size",
+        "redacted"
+      ]
+    },
+    "RelativeDocPath": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+(/(?!\\.{1,2}(/|$))[^/\\\\\\x00-\\x1f\\x7f-\\x9f]+)*$"
+    }
+  }
+}

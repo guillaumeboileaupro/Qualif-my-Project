@@ -312,6 +312,69 @@ pub struct Campaign {
     /// Absent après une purge : le plan et son approbation sont supprimés avec la campagne.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planning: Option<PlanView>,
+    /// Résumé gardé après la purge, sur choix de l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<PurgeSummary>,
+}
+
+/// Ce qui reste d'une campagne purgée si l'utilisateur a demandé un résumé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeSummary {
+    pub campaign_id: CampaignId,
+    pub project_id: ProjectId,
+    pub commit_sha: CommitSha,
+    pub scope: CampaignScope,
+    /// Secondes Unix (UTC).
+    pub created_at: i64,
+    /// Empreinte du manifeste de l'archive exportée.
+    pub export_manifest_sha256: ArtifactRef,
+    pub exported_at: i64,
+    pub purged_at: i64,
+}
+
+/// Taille maximale d'une archive d'export (octets).
+pub const MAX_EXPORT_BYTES: usize = 256 * 1024 * 1024;
+
+/// `POST /v1/campaigns/{id}/export` : le client a reçu et vérifié l'archive de cette empreinte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordExportRequest {
+    pub archive_sha256: ArtifactRef,
+}
+
+/// `DELETE /v1/campaigns/{id}` : suppression définitive, confirmée par l'empreinte de l'archive
+/// que l'utilisateur détient.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeRequest {
+    pub archive_sha256: ArtifactRef,
+    #[serde(default)]
+    pub keep_summary: bool,
+}
+
+/// `manifest.json` d'une archive : tous ses autres fichiers, dans l'ordre. Une empreinte prouve
+/// l'intégrité, pas l'auteur : le manifeste n'est pas signé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportManifest {
+    pub format_version: u32,
+    /// Version de Qualif-my-Project qui a produit l'archive.
+    pub generator_version: String,
+    pub campaign_id: CampaignId,
+    pub commit_sha: CommitSha,
+    pub plan_sha256: ArtifactRef,
+    pub files: Vec<ManifestFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestFile {
+    pub path: RelativeDocPath,
+    pub sha256: ArtifactRef,
+    pub size: u64,
+    /// Un secret reconnu a été retiré : le contenu diffère de l'original.
+    pub redacted: bool,
 }
 
 /// Éléments renvoyés au plus par une liste.

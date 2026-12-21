@@ -5,15 +5,16 @@ mod common;
 use std::{env::var, net::SocketAddr, path::PathBuf, process::Command};
 
 use axum::{
-    Router,
     body::Body,
     http::{HeaderValue, Request, StatusCode, header},
 };
-use common::{Env, TOKEN, commit, env, get, post, settled, silent_gateway};
+use common::{
+    Env, TOKEN, env, evidence, finished, get, launched, parsed, python_project, settled,
+    silent_gateway,
+};
 use http_body_util::BodyExt;
 use qmp_api::{ApiConfig, ApiToken, router};
-use qmp_contracts::{api::CampaignId, gateway::StepId, result::CampaignResult};
-use serde_json::{Value, json};
+use serde_json::json;
 use tower::ServiceExt;
 
 const PAGES: [(&str, &str); 9] = [
@@ -65,53 +66,6 @@ async fn pages_are_public_but_locked_down() {
             }
         }
     }
-}
-
-/// Campagne créée et approuvée, dans l'état où la laisse la passerelle de `app`.
-async fn launched(env: &Env, app: &Router) -> String {
-    let body = json!({"source": {"kind": "local", "path": env.repo}, "git_ref": "main"});
-    let (status, project) = post(&env.app, "/v1/projects", &body).await;
-    assert!(status.is_success(), "{project}");
-    let body = json!({"project_id": project["id"], "commit_sha": project["commit_sha"],
-                      "scope": {"mode": "automatic"}});
-    let (status, campaign) = post(&env.app, "/v1/campaigns", &body).await;
-    assert!(status.is_success(), "{campaign}");
-    let id = campaign["id"].as_str().unwrap_or_default().to_owned();
-    let approve = json!({"plan_sha256": campaign["planning"]["sha256"]});
-    let (status, body) = post(app, &format!("/v1/campaigns/{id}/approve"), &approve).await;
-    assert!(status.is_success(), "{body}");
-    id
-}
-
-fn python_project(env: &Env) {
-    commit(
-        &env.repo,
-        &[
-            ("pyproject.toml", "[project]\nname = \"x\"\n"),
-            ("tests/test_x.py", "def test_x(): pass\n"),
-        ],
-    );
-}
-
-fn parsed(id: &str) -> CampaignId {
-    serde_json::from_value(json!(id)).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// Enregistre une preuve par une étape terminée et renvoie son empreinte.
-async fn evidence(env: &Env, id: &str, step: &str) -> String {
-    let id = parsed(id);
-    let step = StepId::try_from(step.to_owned()).unwrap_or_else(|e| panic!("{e}"));
-    let storage = &env.storage;
-    let bytes = br#"{"note":"preuve de test"}"#.as_slice();
-    let digest = storage.put_artifact(id, bytes).await;
-    let digest = digest.unwrap_or_else(|e| panic!("{e}"));
-    let begun = storage.begin_step(id, &step).await;
-    begun.unwrap_or_else(|e| panic!("{e}"));
-    let done = storage
-        .complete_step(id, &step, std::slice::from_ref(&digest))
-        .await;
-    done.unwrap_or_else(|e| panic!("{e}"));
-    digest.as_str().to_owned()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -194,28 +148,6 @@ async fn serve(env: &Env, socket: PathBuf) -> SocketAddr {
     addr
 }
 
-/// Résultat de campagne dont les textes, issus d'un dépôt, sont hostiles.
-fn hostile_result(id: &str, digest: &str) -> CampaignResult {
-    let fixtures = "../../tests/fixtures/contracts/valid";
-    let read = |name: &str| -> Value {
-        let path = format!("{}/{fixtures}/{name}", env!("CARGO_MANIFEST_DIR"));
-        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
-        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"))
-    };
-    let mut result = read("campaign-result.comparison.json");
-    let hostile = "<img src=x onerror=window.pwned=1>";
-    result["campaign_id"] = json!(id);
-    let control = &mut result["controls"][0];
-    control["evidence"] = json!([digest]);
-    control["justification"] = json!(hostile);
-    control["anomalies"][0]["finding"]["message"] = json!(format!("{hostile} avant\u{202e}après"));
-    result["requirements"][0]["text"] = json!(format!("{hostile}{}", "x".repeat(300)));
-    result["ai"] = read("campaign-result.ai-advice.json")["ai"].clone();
-    result["ai"]["assessments"][0]["primary"]["answer"] = json!({
-        "opinion": "likely_false_positive", "rationale": hostile, "next_check": hostile});
-    serde_json::from_value(result).unwrap_or_else(|e| panic!("{e}"))
-}
-
 fn found(program: &str) -> bool {
     Command::new(program)
         .arg("--version")
@@ -250,11 +182,7 @@ async fn a_user_drives_campaigns_from_the_browser() {
     let silent_app = std::mem::replace(&mut env.app, first_app);
     let running = launched(&env, &silent_app).await;
     let watched = launched(&env, &silent_app).await;
-    let completed = launched(&env, &silent_app).await;
-    let digest = evidence(&env, &completed, "proof").await;
-    let result = hostile_result(&completed, &digest);
-    let stored = env.storage.complete_campaign(parsed(&completed), &result);
-    stored.await.unwrap_or_else(|e| panic!("{e}"));
+    let completed = finished(&env, &silent_app).await;
 
     let addr = serve(&env, env.tmp.path().join("sock/gw.sock")).await;
     let silent_addr = serve(&env, env.tmp.path().join("silent.sock")).await;
