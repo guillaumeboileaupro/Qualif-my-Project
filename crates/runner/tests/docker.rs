@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    thread,
+    thread::{self, ScopedJoinHandle},
     time::{Duration, Instant},
 };
 
@@ -270,19 +270,47 @@ fn memory_overrun_is_reported_as_out_of_memory() {
     let (_tmp, tree) = source();
     let mut l = limits(60);
     l.memory_mib = 64;
-    let r = run(
-        &runner,
-        &tree,
-        // Allocation progressive (pas un seul bloc que l'hôte pourrait refuser d'emblée) : seule
-        // la limite du conteneur l'arrête.
-        &shell("tail /dev/zero"),
-        l,
-    );
-    assert_eq!(
-        (r.outcome, r.exit_code),
-        (RunOutcome::OutOfMemory, None),
-        "{r:?}"
-    );
+    // Allocation progressive (pas un seul bloc que l'hôte pourrait refuser d'emblée) : seule la
+    // limite du conteneur l'arrête. Le processus tué est l'étape elle-même, puis son enfant.
+    let steps = ["exec tail /dev/zero", "tail /dev/zero; exit 1"].map(shell);
+    // Répété : le moteur perdait environ un signalement sur dix quand le conteneur finissait avec
+    // le processus tué.
+    let missed: Vec<_> = thread::scope(|s| {
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                s.spawn(|| {
+                    let runs = steps.iter().cycle().take(4);
+                    runs.map(|step| run(&runner, &tree, step, l))
+                        .filter(|r| (r.outcome, r.exit_code) != (RunOutcome::OutOfMemory, None))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let joined = workers.into_iter().map(ScopedJoinHandle::join);
+        joined
+            .flat_map(|r| r.unwrap_or_else(|_| panic!("exécution interrompue")))
+            .collect()
+    });
+    assert!(missed.is_empty(), "{} sur 24 : {missed:?}", missed.len());
+}
+
+/// L'amorce rend le code de l'étape tel quel ; un SIGKILL sans dépassement n'est pas une mémoire
+/// dépassée.
+#[test]
+fn the_exit_code_is_the_one_of_the_step() {
+    let Some(runner) = runner() else { return };
+    let (_tmp, tree) = source();
+    for (script, code) in [("exit 0", 0), ("exit 3", 3), ("kill -9 $$", 137)] {
+        let r = run(&runner, &tree, &shell(script), limits(60));
+        let expected = (RunOutcome::Exited, Some(code));
+        assert_eq!((r.outcome, r.exit_code), expected, "{script} : {r:?}");
+    }
+    // Amorce en échec (composant absent) : l'étape n'est pas lancée.
+    let absent = ComponentRoot::try_from("absent".to_owned()).unwrap_or_else(|e| panic!("{e}"));
+    let (campaign, image, step) = (CampaignId(Uuid::new_v4()), image(), shell("echo lancee"));
+    let r = runner.run(&job(campaign, &image, &tree, &absent, &step, limits(60)));
+    let r = r.unwrap_or_else(|e| panic!("{e}"));
+    assert!(r.exit_code != Some(0) && r.stdout.is_empty(), "{r:?}");
 }
 
 #[test]
