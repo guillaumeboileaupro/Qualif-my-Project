@@ -14,12 +14,20 @@
 # tourner si une campagne est en cours sur cette machine.
 #
 # Usage : scripts/recette.sh [dossier des binaires, défaut target/release]
+#
+# Avec QMP_RECETTE_SERVER=docker, `qmp-server` tourne dans le conteneur de deploy/compose.yaml
+# (image `qualif-my-project/qmp-server:local`, construite au préalable) ; la passerelle et la CLI
+# restent sur l'hôte, comme dans l'installation décrite par INSTALL.md.
 
-set -euo pipefail
+set -Eeuo pipefail
+# Toute commande en échec dit où : la sortie d'une recette en CI doit suffire à comprendre.
+trap 'echo "ECHEC  ligne $LINENO : $BASH_COMMAND" >&2' ERR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-$ROOT/target/release}
 FIXTURES=$ROOT/tests/fixtures/qualification
+MODE=${QMP_RECETTE_SERVER:-binary}
+COMPOSE=(docker compose --project-name qmp-recette --file "$ROOT/deploy/compose.yaml")
 
 for tool in git docker python3 curl sha256sum unzip; do
   command -v "$tool" >/dev/null || { echo "recette : $tool absent" >&2; exit 2; }
@@ -29,6 +37,13 @@ for candidate in openssl /usr/bin/openssl; do
   if "$candidate" version 2>/dev/null | grep -q '^OpenSSL 3'; then OPENSSL=$candidate; break; fi
 done
 [ -n "$OPENSSL" ] || { echo "recette : OpenSSL 3 absent" >&2; exit 2; }
+case $MODE in
+  binary) ;;
+  docker)
+    docker image inspect qualif-my-project/qmp-server:local >/dev/null 2>&1 \
+      || { echo "recette : image absente (docker compose -f deploy/compose.yaml build)" >&2; exit 2; } ;;
+  *) echo "recette : QMP_RECETTE_SERVER=$MODE inconnu (binary ou docker)" >&2; exit 2 ;;
+esac
 for bin in qmp qmp-server qmp-gateway; do
   [ -x "$BIN/$bin" ] || { echo "recette : $BIN/$bin absent (cargo build --release)" >&2; exit 2; }
 done
@@ -42,6 +57,10 @@ chmod 700 "$W"
 GATEWAY_PID=""
 SERVER_PID=""
 stop() {
+  if [ "$MODE" = docker ] && [ -f "$W/compose.env" ]; then
+    "${COMPOSE[@]}" --env-file "$W/compose.env" logs --no-color >>"$W/server.log" 2>&1 || true
+    "${COMPOSE[@]}" --env-file "$W/compose.env" down --timeout 30 >/dev/null 2>&1 || true
+  fi
   for pid in "$SERVER_PID" "$GATEWAY_PID"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
@@ -99,29 +118,64 @@ git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid add -A
 git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit -q -m "mixte"
 
 # --- Services ----------------------------------------------------------------------------------
-mkdir -p "$W/run" && chmod 700 "$W/run"
-"$BIN/qmp-gateway" --socket "$W/run/gateway.sock" --data-dir "$W/gateway" \
+# Même disposition que l'installation : le socket dans le dossier de données du serveur.
+mkdir -p "$W/data/run" && chmod 700 "$W/data" "$W/data/run"
+"$BIN/qmp-gateway" --socket "$W/data/run/gateway.sock" --data-dir "$W/gateway" \
   --local-root "$W/repos" >"$W/gateway.log" 2>&1 &
 GATEWAY_PID=$!
-start_server() {
+start_binary() {
   "$BIN/qmp-server" --listen 127.0.0.1:0 --data-dir "$W/data" \
-    --gateway-socket "$W/run/gateway.sock" >"$W/server.out" 2>>"$W/server.log" &
+    --gateway-socket "$W/data/run/gateway.sock" >"$W/server.out" 2>>"$W/server.log" &
   SERVER_PID=$!
-  for _ in $(seq 100); do
-    ADDR=$(sed -n 's#^ecoute sur http://##p' "$W/server.out" 2>/dev/null)
-    [ -n "$ADDR" ] && break
-    sleep 0.1
+}
+start_docker() {
+  if [ ! -f "$W/compose.env" ]; then
+    port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    printf 'QMP_HOME=%s\nQMP_UID=%s\nQMP_GID=%s\nQMP_LISTEN=127.0.0.1:%s\n' \
+      "$W/data" "$(id -u)" "$(id -g)" "$port" > "$W/compose.env"
+  fi
+  "${COMPOSE[@]}" --env-file "$W/compose.env" up --detach --no-build >/dev/null 2>&1 \
+    || fail "docker compose up"
+}
+start_server() {
+  : > "$W/server.out"
+  "start_$MODE"
+  ADDR=""
+  for _ in $(seq 300); do
+    if [ "$MODE" = docker ]; then
+      "${COMPOSE[@]}" --env-file "$W/compose.env" logs --no-color --no-log-prefix --since 30s \
+        > "$W/server.out" 2>/dev/null || true
+    fi
+    ADDR=$(sed -n 's#^ecoute sur http://##p' "$W/server.out" 2>/dev/null | tail -n 1)
+    [ -n "$ADDR" ] && curl -fsS "http://$ADDR/v1/health" >/dev/null 2>&1 && break
+    ADDR=""
+    sleep 0.2
   done
   [ -n "$ADDR" ] || fail "qmp-server ne demarre pas"
   export QMP_SERVER=$ADDR
 }
-for _ in $(seq 100); do [ -S "$W/run/gateway.sock" ] && break; sleep 0.1; done
-start_server
+kill_server() {
+  if [ "$MODE" = docker ]; then
+    "${COMPOSE[@]}" --env-file "$W/compose.env" kill --signal KILL >/dev/null 2>&1
+  else
+    kill -9 "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null || true
+  fi
+}
+for _ in $(seq 100); do [ -S "$W/data/run/gateway.sock" ] && break; sleep 0.1; done
 export QMP_TOKEN_FILE=$W/data/api-token
+start_server
 TOKEN=$(cat "$QMP_TOKEN_FILE")
 qmp() { "$BIN/qmp" "$@"; }
 api() { curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
-ok "services demarres (passerelle, serveur, jeton prive)"
+if [ "$MODE" = docker ]; then
+  id=$("${COMPOSE[@]}" --env-file "$W/compose.env" ps --quiet qmp-server)
+  docker inspect "$id" --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{.Config.User}} {{.HostConfig.NetworkMode}}' \
+    | grep -qx "true \[ALL\] \[no-new-privileges:true\] $(id -u):$(id -g) host" \
+    || fail "conteneur du serveur insuffisamment durci"
+  [ "$(stat -c %u "$QMP_TOKEN_FILE")" = "$(id -u)" ] || fail "jeton cree par un autre utilisateur"
+  ok "serveur en conteneur : racine en lecture seule, aucune capacite, utilisateur de l'hote, ecoute $ADDR"
+fi
+ok "services demarres (passerelle, serveur $MODE, jeton prive)"
 
 # --- Enregistrement et spécifications documentées ---------------------------------------------
 project=$(qmp --json register --path "$REPO" --ref main)
@@ -159,7 +213,7 @@ print(sum(1 for s in json.load(sys.stdin)["steps"] if s["state"] == "completed")
   sleep 1
 done
 [ "$done_steps" -ge 1 ] || fail "aucune etape terminee en 10 minutes"
-kill -9 "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null || true
+kill_server
 start_server
 state=$(qmp --json status "$CAMPAIGN" | field "['state']")
 [ "$state" = paused ] || fail "apres l'arret brutal, etat $state au lieu de paused"

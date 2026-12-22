@@ -108,9 +108,24 @@ async fn serve(args: Args) -> Result<(), String> {
     let line = format!("jeton a coller dans le dashboard : {file}");
     say(io::stdout(), &line);
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stopped())
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Ctrl-C ou `SIGTERM` (`docker stop`, systemd). Une campagne en cours est mise en pause au
+/// prochain démarrage.
+async fn stopped() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }

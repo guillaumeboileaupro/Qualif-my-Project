@@ -11,6 +11,8 @@ cargo build --release --locked -p qmp-cli -p qmp-api -p qmp-gateway
 scripts/recette.sh
 ```
 
+Avec `QMP_RECETTE_SERVER=docker`, le même parcours tourne avec `qmp-server` dans le conteneur de `deploy/compose.yaml` ; la recette vérifie alors aussi son durcissement. L'arrêt brutal devient un `docker compose kill`. La CI exécute les deux modes.
+
 Il refuse de démarrer si des conteneurs `qmp` existent : au démarrage, la passerelle les supprime.
 
 | Étape | Vérifié |

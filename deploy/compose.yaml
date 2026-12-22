@@ -1,0 +1,34 @@
+# `qmp-server` dans un conteneur durci. Variables (fichier deploy/.env, voir INSTALL.md) :
+#   QMP_HOME    dossier de données de l'hôte (jeton, base, archives, clé de signature, socket)
+#   QMP_UID     identifiant de l'utilisateur de l'hôte, propriétaire de QMP_HOME
+#   QMP_GID     son groupe
+#   QMP_LISTEN  adresse d'écoute, sur la boucle locale [défaut : 127.0.0.1:8787]
+name: qualif-my-project
+services:
+  qmp-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: qualif-my-project/qmp-server:local
+    # Réseau de l'hôte : le serveur n'écoute que sur sa boucle locale (il refuse toute autre
+    # adresse) et joint Ollama sur 127.0.0.1. Aucun port n'est publié.
+    network_mode: host
+    user: "${QMP_UID:?voir INSTALL.md}:${QMP_GID:?voir INSTALL.md}"
+    command:
+      - --listen
+      - ${QMP_LISTEN:-127.0.0.1:8787}
+      - --gateway-socket
+      - /data/run/gateway.sock
+    volumes:
+      - type: bind
+        source: ${QMP_HOME:?voir INSTALL.md}
+        target: /data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s

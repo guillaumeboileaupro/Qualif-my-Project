@@ -55,7 +55,7 @@ jobs:
     name: recette de bout en bout
     # Machine à part : au démarrage, la passerelle supprime les conteneurs `qmp` de l'hôte.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,6 +70,12 @@ jobs:
       - name: Binaires
         run: cargo build --release --locked -p qmp-cli -p qmp-api -p qmp-gateway
       - name: Recette (binaires réels, dépôt mixte, interruption, export et purge)
+        run: scripts/recette.sh
+      - name: Image de qmp-server (deploy/Dockerfile)
+        run: docker build --file deploy/Dockerfile --tag qualif-my-project/qmp-server:local .
+      - name: Recette, serveur dans son conteneur (deploy/compose.yaml)
+        env:
+          QMP_RECETTE_SERVER: docker
         run: scripts/recette.sh
 
   dependencies:
