@@ -78,6 +78,19 @@ jobs:
           QMP_RECETTE_SERVER: docker
         run: scripts/recette.sh
 
+  release-archive:
+    name: archive de release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Binaires Linux construits dans le conteneur épinglé, lancés dans une Debian vierge
+        run: scripts/build-release.sh dist
+      - name: Contenu de l'archive
+        run: tar -tzf dist/*.tar.gz && (cd dist && sha256sum -c SHA256SUMS)
+
   dependencies:
     name: audit des dépendances, licences, sources
     runs-on: ubuntu-24.04

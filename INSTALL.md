@@ -20,7 +20,17 @@ Le serveur n'écoute que sur la boucle locale (`127.0.0.1:8787`). Il parle à la
 
 ## 1. Programmes de l'hôte
 
-Depuis une copie du dépôt, avec Rust (la version de `rust-toolchain.toml` s'installe d'elle-même) :
+**Depuis une release** : télécharger `qualif-my-project-v<version>-x86_64-linux.tar.gz` et `SHA256SUMS` depuis la page des releases GitHub, puis :
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf qualif-my-project-v*-x86_64-linux.tar.gz
+install -D -m 755 -t ~/.local/bin qualif-my-project-v*-x86_64-linux/bin/qmp qualif-my-project-v*-x86_64-linux/bin/qmp-gateway
+```
+
+Les binaires demandent la glibc 2.34 ou plus récente. Le serveur, lui, se construit en image à l'étape 4, depuis une copie du dépôt au même tag.
+
+**Depuis les sources**, avec Rust (la version de `rust-toolchain.toml` s'installe d'elle-même) :
 
 ```sh
 cargo install --locked --root ~/.local --path crates/gateway

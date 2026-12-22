@@ -15,7 +15,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "1.0.0"
+license = "Apache-2.0"
+repository = "https://github.com/guillaumeboileaupro/Qualif-my-Project"
 edition = "2024"
 rust-version = "1.98"
 publish = false
