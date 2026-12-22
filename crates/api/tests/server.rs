@@ -161,6 +161,25 @@ fn internal_errors_are_explained_on_the_error_output() {
     assert!(!log.contains(&token));
 }
 
+/// `docker stop` et systemd envoient `SIGTERM` : le serveur s'arrête aussitôt, proprement.
+#[test]
+fn sigterm_stops_the_server_cleanly() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+    let (mut server, _) = start(&tmp.path().join("data"));
+    let pid = server.0.id().to_string();
+    let sent = Command::new("kill").args(["-TERM", &pid]).status();
+    assert!(sent.is_ok_and(|s| s.success()));
+    let limit = Instant::now() + Duration::from_secs(5);
+    let ended = loop {
+        if let Some(status) = server.0.try_wait().unwrap_or_else(|e| panic!("{e}")) {
+            break status;
+        }
+        assert!(Instant::now() < limit, "toujours actif après SIGTERM");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(ended.success(), "{ended:?}");
+}
+
 #[test]
 fn unsafe_settings_are_refused() {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("{e}"));

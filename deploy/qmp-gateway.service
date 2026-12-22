@@ -1,0 +1,17 @@
+# Service systemd utilisateur de la passerelle hôte (voir INSTALL.md).
+# Au démarrage, elle supprime les conteneurs `qmp` laissés par un arrêt brutal.
+[Unit]
+Description=Qualif-my-Project : passerelle Git et Docker
+After=docker.service
+
+[Service]
+UMask=0077
+ExecStart=%h/.local/bin/qmp-gateway \
+  --socket %h/.local/share/qualif-my-project/run/gateway.sock \
+  --data-dir %h/.local/share/qmp-gateway \
+  --local-root %h/depots
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
