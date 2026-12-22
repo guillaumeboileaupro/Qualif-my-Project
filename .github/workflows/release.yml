@@ -39,7 +39,13 @@ jobs:
       - name: Archive
         run: scripts/build-release.sh dist
       - name: Notes de version
-        run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md && test -s notes.md
+        # Les liens relatifs du CHANGELOG ne mènent nulle part depuis la page de la release : ils
+        # visent les fichiers du tag.
+        run: |
+          awk -v v="## $GITHUB_REF_NAME" '$0 == v {f = 1; next} /^## / {f = 0} f' CHANGELOG.md \
+            | sed -E "s#\]\(([A-Za-z0-9_./-]+\.md)\)#](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/\1)#g" \
+            > notes.md
+          test -s notes.md
       - name: Publication
         env:
           GH_TOKEN: ${{ github.token }}
