@@ -51,6 +51,27 @@ jobs:
       - name: Schémas publiés à jour
         run: cargo run --locked -q -p qmp-cli -- schema check
 
+  recette:
+    name: recette de bout en bout
+    # Machine à part : au démarrage, la passerelle supprime les conteneurs `qmp` de l'hôte.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+      - name: Images épinglées des adaptateurs
+        run: |
+          docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+          docker pull node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+          docker pull rust@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539
+      - name: Binaires
+        run: cargo build --release --locked -p qmp-cli -p qmp-api -p qmp-gateway
+      - name: Recette (binaires réels, dépôt mixte, interruption, export et purge)
+        run: scripts/recette.sh
+
   dependencies:
     name: audit des dépendances, licences, sources
     runs-on: ubuntu-24.04
