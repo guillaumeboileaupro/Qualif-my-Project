@@ -15,6 +15,7 @@ Rust, Docker, SQLite, interface web locale style terminal bleu clair, CLI Linux 
 - [Sécurité](SECURITY.md)
 - [Plan de développement](DEV_PLAN.md)
 - [Suivi](TODO.md)
+- [Recette](RECETTE.md)
 
 ## Développement
 Workspace Cargo (Rust 1.98.0 épinglé dans `rust-toolchain.toml`), crates dans `crates/`, contrats JSON Schema versionnés dans `schemas/v1/` (générés depuis `crates/contracts`).
@@ -25,6 +26,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run -p qmp-cli -- schema check   # ou `schema export` après modification des contrats
 cargo deny check                       # vulnérabilités, licences, sources
+scripts/recette.sh                     # après cargo build --release : recette de bout en bout (RECETTE.md)
 ```
 
 Passerelle hôte (lancée par l'utilisateur, hors conteneur) :
@@ -75,4 +77,4 @@ La clé privée, `signing-key.pem`, est créée au premier usage dans le dossier
 Le parcours du dashboard est testé dans un navigateur (`crates/api/tests/dashboard.rs`, `tests/dashboard/e2e.mjs`) : Chrome ou Chromium (`QMP_BROWSER` pour en choisir un) et Node. `QMP_REQUIRE_BROWSER=1` transforme leur absence en échec, comme en CI.
 
 ## Statut
-T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. Patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. T13 partie 1 fusionnée : serveur local `qmp-server` et CLI `qmp`. Partie 2 fusionnée : dashboard local. T14 fusionnée : rapports HTML, PDF et JSON, JUnit XML, SARIF, archive ZIP vérifiable et signée, purge. Suivre le plan ; aucun commit direct sur main ni push forcé.
+T02 à T11 fusionnées : contrats v1, garde-fous de l'API et CI, stockage SQLite, artefacts, checkpoints et purge, passerelle Git, enregistrement des dépôts, ingestion documentaire, détection des technologies, plan de campagne et approbation unique, exécuteur Docker durci, adaptateurs Python, JS/TS et Rust, moteur de qualification (verdicts justifiés, traçabilité, reprise), avis IA consultatif par Ollama local (cache, repli, reprise). T12 fusionnée : tests complémentaires indépendants soumis par l'API, exécutés sur la copie jetable et jugés à part. Patch candidat requalifié sur la copie jetable, comparé au résultat d'origine et exporté seulement s'il améliore sans affaiblir les tests. Claude Code et Codex restent refusés tant que l'usage automatisé par abonnement (décision D1) n'est pas confirmé. T13 partie 1 fusionnée : serveur local `qmp-server` et CLI `qmp`. Partie 2 fusionnée : dashboard local. T14 fusionnée : rapports HTML, PDF et JSON, JUnit XML, SARIF, archive ZIP vérifiable et signée, purge. T15 en cours : recette de bout en bout et matrice publiées (RECETTE.md), en revue ; installation Docker et release à suivre. Suivre le plan ; aucun commit direct sur main ni push forcé.
