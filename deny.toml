@@ -26,8 +26,8 @@ allow = [
 ]
 
 [licenses.private]
-# Crates du workspace (publish = false) : licence du dépôt non encore choisie.
-ignore = true
+# Crates du workspace : Apache-2.0 (décision du propriétaire du 2026-12-21), vérifiée comme les autres.
+ignore = false
 
 [bans]
 multiple-versions = "warn"

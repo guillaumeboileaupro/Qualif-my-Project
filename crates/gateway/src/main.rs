@@ -13,7 +13,11 @@ use qmp_gateway::{
 use qmp_runner::{Runner, RunnerConfig};
 
 #[derive(Debug, Parser)]
-#[command(name = "qmp-gateway", about = "Passerelle hote de Qualif-my-Project")]
+#[command(
+    name = "qmp-gateway",
+    version,
+    about = "Passerelle hote de Qualif-my-Project"
+)]
 struct Args {
     /// Socket Unix d'écoute (dans un dossier 0700).
     #[arg(long)]
