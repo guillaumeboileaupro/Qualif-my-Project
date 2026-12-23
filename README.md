@@ -42,7 +42,7 @@ cargo run -p qmp-gateway -- --socket ~/.local/state/qmp/gateway.sock \
 
 Les étapes conteneurisées n'utilisent que les images épinglées par digest : celles des adaptateurs (Python : `python@sha256:168d3a5d…`, JS/TS : `node@sha256:f3690d9d…`, Rust : `rust@sha256:81a87d0b…`) et celles ajoutées par `--allow-image`. Sans Docker joignable, la passerelle ne sert que les opérations Git. Au démarrage, elle supprime les conteneurs `qmp` laissés par un arrêt brutal. Les tests d'isolation utilisent `busybox@sha256:b9598f8c…` (`docker pull` préalable). La qualification des adaptateurs (`crates/adapters/tests/python_qualification.rs`, `node_qualification.rs`) utilise leurs images épinglées et un accès à `PyPI` et au registre npm. `QMP_REQUIRE_DOCKER=1` transforme l'absence de ces images en échec, comme en CI.
 
-La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). Protection de `main` à activer par le propriétaire dans GitHub : PR obligatoire, CI requise, pas de push forcé.
+La CI (`.github/workflows/ci.yml`) exécute ces contrôles, la détection de secrets et les garde-fous Git (`scripts/check-commits.sh`). `main` est protégée depuis le 2026-12-23 : PR obligatoire, six contrôles de CI requis sur une branche à jour, ni push forcé ni suppression, administrateurs compris.
 
 ## Utilisation locale (en développement)
 Installation durable, serveur en conteneur : voir [INSTALL.md](INSTALL.md). Pour développer, Linux, Git et Docker. Trois terminaux, ou les deux premiers en arrière-plan :
