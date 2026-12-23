@@ -1,6 +1,6 @@
 # Suivi V1
 
-- [X] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts.
+- [X] T01 - Vérifier interfaces officielles Claude Code/Codex et abonnements, Git et runner Docker, frontend Forge ; valider choix ouverts. Rapport : [docs/T01-faisabilite.md](docs/T01-faisabilite.md).
 - [X] T02 - Initialiser workspace Cargo, contrats API/JSON Schema, CI et garde-fous Git. Fusionnée (#5, CI verte, auto-revue Claude sans revue indépendante). Protection de branche `main` activée le 2026-12-23 à la demande du propriétaire : PR obligatoire, six contrôles de CI requis sur une branche à jour, ni push forcé ni suppression, administrateurs compris.
 - [X] T03 - SQLite, migrations, stockage artefacts, checkpoints et purge. Fusionnée (#6, CI verte, constats de la revue Codex corrigés ; aucune revue humaine indépendante).
 - [X] T04 - Import par identifiant ou dossier, SHA, ingestion documentaire et skill. Fusionnée (#8, CI verte, constats de la revue Codex corrigés : isolation Git renforcée, soumission documentaire atomique ; aucune revue humaine indépendante). Non vérifié : un vrai dépôt GitHub privé (testé avec un dépôt nu servi en `file://`) et `gh` réel pour l'identifiant numérique.
