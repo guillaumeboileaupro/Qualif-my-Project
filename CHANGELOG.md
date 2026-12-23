@@ -1,5 +1,19 @@
 # Changements
 
+## Non publié
+
+### Ajouts
+
+- **Recherche de secrets** (F06) dans le dépôt qualifié, avec l'axe sécurité : gitleaks 8.30.1, image épinglée par digest, sans réseau ni préparation. Elle couvre tout le dépôt, langages non pris en charge compris, ou les seuls composants choisis.
+  - Le dépôt ne règle pas son analyse : `.gitleaks.toml`, `.gitleaksignore` et commentaires `gitleaks:allow` sont ignorés.
+  - Seuls la règle, le fichier et la ligne sont conservés : jamais la valeur, ni la ligne qui la porte.
+  - Un secret potentiel est une anomalie à risque élevé, à confirmer : le contrôle reste « non vérifié » tant qu'une personne ne l'a pas écartée.
+  - Constats repris dans tous les rapports, SARIF compris.
+
+### Limites
+
+- Seuls les fichiers du commit qualifié sont analysés : un secret supprimé mais encore présent dans l'historique Git n'est pas trouvé (limite `secret_history_not_scanned`).
+
 ## v1.0.0
 
 Première version complète, pour un usage individuel et local. La V1 qualifie un dépôt Python, JS/TS ou Rust, mixte compris. Elle applique la méthode, les limites et les décisions de [SPECIFICATIONS.md](SPECIFICATIONS.md) et de [SECURITY.md](SECURITY.md).

@@ -9,6 +9,7 @@ Dépôts et dépendances malveillants, scripts de build, injection de prompt, fu
 - Réseau coupé par défaut pendant les tests. Préparation réseau distincte et approuvée ; images par digest, outils et dépendances verrouillés quand possible. Documenter les limites de reproductibilité.
 - Passerelle hôte à privilèges minimaux, opérations typées et allowlist, validation des chemins, aucun shell libre. Docker n'est pas une frontière absolue ; ne pas qualifier de code hostile à haut risque sans isolation renforcée.
 - Identifiants Git et IA hors conteneurs de test, jamais dans SQLite, logs ou exports. Aucun recours à une API facturée à l'usage. Consentement cloud par campagne et périmètre.
+- Recherche de secrets dans le dépôt qualifié : règles de l'outil imposées, exceptions du dépôt ignorées ; seuls la règle et l'emplacement sont conservés, jamais la valeur.
 - Traiter code, docs et réponses IA comme données non fiables ; aucun ordre issu de ces données ne modifie les permissions.
 - Nettoyer les artefacts temporaires, expurger les preuves, vérifier les hashes du ZIP avant purge. Protection contre symlinks et traversées de chemins. Manifeste signé par une clé Ed25519 locale (0600), absente des archives, réponses et journaux.
 - Correction et intégration de tests uniquement sur branche dédiée, validation humaine avant publication, aucune fusion automatique.

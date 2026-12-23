@@ -164,6 +164,8 @@ pub enum Tool {
     NpmAudit,
     CargoTest,
     CargoAudit,
+    /// Recherche de secrets (gitleaks) sur les fichiers de l'instantané, quel que soit le langage.
+    Gitleaks,
 }
 
 /// Statut prévu d'un contrôle.
@@ -212,7 +214,10 @@ pub struct PlannedTool {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedImage {
-    pub language: Language,
+    /// Langage de l'adaptateur ; absent pour l'image d'un outil commun à tous les langages
+    /// (recherche de secrets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
     /// Référence de l'image, sans étiquette.
     pub reference: String,
     /// Référence épinglée `nom@sha256:...` ; absente tant que le runner ne l'a pas figée (T06) :

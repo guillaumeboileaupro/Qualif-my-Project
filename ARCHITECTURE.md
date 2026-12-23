@@ -197,9 +197,21 @@ Implémenté en T09 :
   - `rust-workspace` : paquet racine qui passe, membre dont le test échoue.
   - `rust-broken-deps` : version de dépendance inexistante. `rust-build-error` : code qui ne compile pas.
 
+Ajouté après la V1 :
+- **Recherche de secrets (`crates/adapters/src/secrets.rs`)** : gitleaks 8.30.1, image officielle épinglée par le digest de son index (`zricethezav/gitleaks@sha256:c00b6bd0…`), ajoutée aux images autorisées de la passerelle.
+  - Prévue avec l'axe sécurité, indépendamment des langages : un contrôle sur `.` (tout le dépôt), ou un par composant choisi si le périmètre en désigne. Son image figure au plan, sans langage.
+  - `secrets-gitleaks` (hors réseau, sans préparation) : `gitleaks dir .` dans la copie jetable du composant.
+  - Le dépôt ne règle pas son analyse :
+    - les règles par défaut de la version figée sont imposées par `--config` ;
+    - le `.gitleaksignore` à la racine analysée, lu par gitleaks quel que soit `--gitleaks-ignore-path`, est retiré de la copie ;
+    - les commentaires `gitleaks:allow` sont ignorés.
+  - Un gabarit de rapport n'écrit que `[chemin, ligne, règle]`, trié et borné à 200 constats, après un en-tête portant le total. Ni la valeur, ni la ligne qui la porte, ni l'empreinte gitleaks (dérivée du secret) ne sortent du conteneur. Les journaux de l'outil sont expurgés (`--redact`) et réduits aux avertissements.
+  - Le constat `secret` du contrat n'a pas de champ pour une valeur : le schéma refuse tout champ en plus.
+  - Portée : les fichiers du commit qualifié. L'historique Git n'est pas analysé (limite `secret_history_not_scanned`).
+
 Implémenté en T10 :
 - **Déroulé (`crates/engine/src/execution.rs`)** : le moteur exécute le plan approuvé, par la passerelle.
-  - Ordre par risque : tests fonctionnels, audits de dépendances, Bandit, puis les autres. Viennent ensuite la seconde exécution des tests en échec (confirmation), puis la répétition pour la robustesse. Un budget épuisé sacrifie donc d'abord les contrôles les moins prioritaires.
+  - Ordre par risque : tests fonctionnels, audits de dépendances et recherche de secrets, Bandit, puis les autres. Viennent ensuite la seconde exécution des tests en échec (confirmation), puis la répétition pour la robustesse. Un budget épuisé sacrifie donc d'abord les contrôles les moins prioritaires.
   - Chaque étape est un checkpoint, propre au composant, à l'image et au rang d'exécution. Sa preuve est un artefact JSON : le rapport complet de la passerelle, ou le code de son refus.
   - Reprise : une étape terminée dont la preuve est intacte n'est pas rejouée ; l'observation est recalculée depuis la preuve.
   - Budget de temps fini : la durée des étapes déjà enregistrées compte à la reprise. Le délai de chaque étape est borné par le temps restant ; sous 10 s, plus rien n'est lancé.
@@ -207,7 +219,7 @@ Implémenté en T10 :
   - Un plan courant qui élargit l'approbation n'est jamais exécuté.
 - **Verdicts (`verdict.rs`)** : chaque statut porte une raison codée, une justification et ses preuves.
   - Fonctionnel : `non_conforme` seulement si un échec est reproduit par une seconde exécution identique. Des résultats différents donnent `non_verifie` (`unstable_results`).
-  - Sécurité : un avis publié sur une version installée donne `non_conforme`, sans évaluer son exploitabilité. Un signalement de Bandit seul reste `non_verifie`, à examiner.
+  - Sécurité : un avis publié sur une version installée donne `non_conforme`, sans évaluer son exploitabilité. Un signalement de Bandit seul reste `non_verifie`, à examiner. Un secret potentiel est une anomalie à risque élevé, non confirmée : le contrôle reste `non_verifie` tant qu'une personne ne l'a pas écarté.
   - Robustesse : des résultats différents sur deux exécutions donnent `non_conforme` ; des résultats identiques ne prouvent que la répétabilité (`non_verifie`).
   - Performances : durée, temps processeur et pic mémoire (cgroup du conteneur), sans verdict faute de seuil validé.
   - Un outil sans rapport exploitable ne donne jamais `conforme`.

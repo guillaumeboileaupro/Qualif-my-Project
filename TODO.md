@@ -16,4 +16,8 @@
 - [X] T14 - Exports, ZIP autonome, vérification et purge. Fusionnée en deux PR (#21 et #22, CI verte, constat Codex corrigé ; aucune revue humaine indépendante). Partie 1 : rapports HTML et JSON, archive ZIP déterministe avec manifeste SHA-256, vérification hors ligne, purge sur présentation de l'archive (API, CLI, dashboard). Partie 2 : PDF, JUnit XML, SARIF et manifeste signé par une clé Ed25519 locale (décision du propriétaire du 2026-12-21).
 - [X] T15 - Recette multi-tech, documentation install/start Docker, release. Fusionnée en trois PR (#26, #27 et #28, CI verte ; aucune revue humaine indépendante) ; release v1.0.0 publiée le 2026-12-22, tag poussé sur décision du propriétaire (décisions du propriétaire du 2026-12-21 : release avec binaires Linux x86_64, licence Apache-2.0). Partie 1 fusionnée (#26, CI verte ; aucune revue humaine indépendante) : recette de bout en bout sur les vrais binaires et matrice de recette (RECETTE.md). Partie 2 fusionnée (#27, CI verte ; aucune revue humaine indépendante) : `qmp-server` en conteneur durci, passerelle en service systemd utilisateur, INSTALL.md, recette rejouée avec le serveur en conteneur. Partie 3 : licence Apache-2.0, version 1.0.0, archive de binaires Linux construite et lancée en CI, workflow de publication sur tag.
 
+## Après la V1
+
+- [ ] Recherche de secrets dans le dépôt qualifié (F06). PR en cours. Décisions du propriétaire (2026-12-23) : gitleaks en conteneur, fichiers du commit seulement. Non fait : historique Git.
+
 Chaque tâche exige les critères du DEV_PLAN.md, preuves de tests, CI verte, PR revue et fusionnée. Aucun item coché sur simple déclaration. Aucun seuil arbitraire de couverture. Les choix non validés restent ouverts.

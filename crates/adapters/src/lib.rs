@@ -6,7 +6,7 @@
 //! contenu des fichiers n'est jamais lu ni exécuté : un dépôt hostile ne peut rien déclencher.
 //!
 //! T07, T08 et T09 ajoutent les adaptateurs Python ([`python`]), JS/TS ([`node`]) et Rust
-//! ([`rust`]) : étapes
+//! ([`rust`]), puis la recherche de secrets commune à tous les langages ([`secrets`]) : étapes
 //! conteneurisées inscrites au registre figé de la passerelle ([`step_registry`]) et normalisation
 //! de leurs sorties en [`observation`]s.
 
@@ -15,6 +15,7 @@ pub mod node;
 pub mod python;
 mod registry;
 pub mod rust;
+pub mod secrets;
 mod summary;
 
 pub use qmp_contracts::observation;
@@ -32,6 +33,7 @@ pub fn step_registry() -> qmp_runner::StepRegistry {
         .into_iter()
         .chain(node::steps())
         .chain(rust::steps())
+        .chain(secrets::steps())
         .fold(qmp_runner::StepRegistry::v1(), |reg, (id, step)| {
             reg.with(&id, step)
         })
@@ -48,16 +50,27 @@ pub const fn step_for(tool: Tool) -> &'static str {
         Tool::NpmAudit => node::AUDIT,
         Tool::CargoTest => rust::TEST,
         Tool::CargoAudit => rust::AUDIT,
+        Tool::Gitleaks => secrets::SCAN,
     }
 }
 
-/// Étape de préparation dont dépend l'étape d'un outil.
+/// Images épinglées que les étapes peuvent utiliser : celles des adaptateurs et celle de la
+/// recherche de secrets.
+pub fn images() -> impl Iterator<Item = &'static str> {
+    REGISTRY
+        .iter()
+        .filter_map(|a| a.image_digest)
+        .chain(std::iter::once(secrets::IMAGE))
+}
+
+/// Étape de préparation dont dépend l'étape d'un outil ; aucune pour la recherche de secrets.
 #[must_use]
-pub const fn prepare_step_for(tool: Tool) -> &'static str {
+pub const fn prepare_step_for(tool: Tool) -> Option<&'static str> {
     match tool {
-        Tool::Pytest | Tool::PipAudit | Tool::Bandit => python::PREPARE,
-        Tool::NpmTest | Tool::NpmAudit => node::PREPARE,
-        Tool::CargoTest | Tool::CargoAudit => rust::PREPARE,
+        Tool::Pytest | Tool::PipAudit | Tool::Bandit => Some(python::PREPARE),
+        Tool::NpmTest | Tool::NpmAudit => Some(node::PREPARE),
+        Tool::CargoTest | Tool::CargoAudit => Some(rust::PREPARE),
+        Tool::Gitleaks => None,
     }
 }
 
@@ -68,6 +81,7 @@ pub fn normalize(tool: Tool, report: &RunReport) -> Observation {
         Tool::Pytest | Tool::PipAudit | Tool::Bandit => python::normalize(tool, report),
         Tool::NpmTest | Tool::NpmAudit => node::normalize(tool, report),
         Tool::CargoTest | Tool::CargoAudit => rust::normalize(tool, report),
+        Tool::Gitleaks => secrets::normalize(report),
     }
 }
 

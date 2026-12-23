@@ -50,7 +50,7 @@ Il refuse de démarrer si des conteneurs `qmp` existent : au démarrage, la pass
 | Cas | Preuve |
 |---|---|
 | Tentative d'accès réseau | `network_is_cut_except_for_preparation_steps` |
-| Secret factice | `every_recognised_secret_is_removed_and_reported`, `a_secret_in_a_file_name_is_removed_too`, `outputs_are_bounded_and_redacted_and_host_env_is_not_inherited`, `host_environment_secrets_are_not_passed_to_git`, `internal_errors_are_explained_on_the_error_output` |
+| Secret factice | `secrets_are_located_whatever_the_repository_allows_and_never_copied` (`crates/adapters/tests`) et recette de bout en bout (secret localisé, absent de l'archive) ; `every_recognised_secret_is_removed_and_reported`, `a_secret_in_a_file_name_is_removed_too`, `outputs_are_bounded_and_redacted_and_host_env_is_not_inherited`, `host_environment_secrets_are_not_passed_to_git`, `internal_errors_are_explained_on_the_error_output` |
 | Chemin hors workspace | `local_paths_outside_roots_or_not_repositories_are_refused`, `traversal_in_document_path_is_rejected`, `supplementary_files_never_replace_or_escape_the_snapshot` |
 | Fork bomb bornée | `fork_bomb_is_bounded_by_the_pid_limit` |
 | Dépassement mémoire et temps | `memory_overrun_is_reported_as_out_of_memory`, `timeout_kills_the_container_through_the_engine` |
@@ -64,7 +64,7 @@ Il refuse de démarrer si des conteneurs `qmp` existent : au démarrage, la pass
 - Claude Code et Codex ne sont jamais appelés (décision D1 non confirmée) ; seul Ollama local rend des avis, consultatifs.
 - Une exigence n'est reliée qu'aux tests dont le nom porte son identifiant. `npm test` et `cargo test` ne nomment pas leurs échecs : dans un dépôt qui en contient, une exigence au test réussi reste non vérifiée.
 - Robustesse : répétabilité seulement. Performances : mesures sans verdict, faute de seuil validé.
-- Pas de recherche de secrets dans le dépôt qualifié (`no_secret_scan`).
+- Secrets recherchés dans les fichiers du commit seulement, pas dans l'historique Git (`secret_history_not_scanned`). Un secret potentiel reste à confirmer par une personne.
 - cgroup v1 : un dépassement de mémoire peut s'afficher comme une fin en code 137, jamais comme un succès.
 - Le PDF ne couvre que l'alphabet latin occidental et n'est pas balisé pour les lecteurs d'écran.
 - Dépôt GitHub privé réel et `gh` réel non testés (dépôt nu servi en `file://`).

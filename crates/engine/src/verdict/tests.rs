@@ -322,6 +322,50 @@ fn security_findings_are_judged_by_their_strength() {
 }
 
 #[test]
+fn a_potential_secret_is_a_high_risk_to_confirm_never_a_clean_result() {
+    let secret = |path: &str, line| Finding::Secret {
+        rule: "github-pat".to_owned(),
+        path: path.to_owned(),
+        line,
+    };
+    let found = Observation {
+        findings: vec![secret("conf.py", 2), secret("a.env", 1)],
+        findings_total: 2,
+        ..observation(Tool::Gitleaks)
+    };
+    let r = judge(vec![(Tool::Gitleaks, runs(found, None))], &[]);
+    assert_eq!(
+        verdict(&r, Axis::Security, Tool::Gitleaks),
+        (ControlStatus::NonVerifie, VerdictReason::UnconfirmedAnomaly)
+    );
+    let c = of(&r, Axis::Security, Tool::Gitleaks);
+    assert_eq!(c.anomalies_total, 2);
+    assert!(
+        c.anomalies
+            .iter()
+            .all(|a| a.risk == Risk::High && a.confirmation == Confirmation::Unconfirmed)
+    );
+    assert!(r.limits.contains(&Limit::SecretHistoryNotScanned));
+    assert!(!r.limits.contains(&Limit::NoSecretScan));
+
+    let clean = judge(
+        vec![(Tool::Gitleaks, runs(observation(Tool::Gitleaks), None))],
+        &[],
+    );
+    assert_eq!(
+        verdict(&clean, Axis::Security, Tool::Gitleaks),
+        (ControlStatus::Conforme, VerdictReason::NoAnomaly)
+    );
+    // Outil non exécuté : jamais « aucun secret ».
+    let failed = Observation::not_run(Tool::Gitleaks, NotRunReason::InvalidOutput);
+    let r = judge(vec![(Tool::Gitleaks, runs(failed, None))], &[]);
+    assert_eq!(
+        verdict(&r, Axis::Security, Tool::Gitleaks).0,
+        ControlStatus::NonVerifie
+    );
+}
+
+#[test]
 fn performance_gives_measures_without_verdict() {
     let o = tests(&["t"], &[]);
     let r = judge(vec![(Tool::Pytest, runs(o.clone(), Some(o)))], &[]);
@@ -421,7 +465,7 @@ fn limits_are_always_published() {
     for limit in [
         Limit::NotACertification,
         Limit::ExistingTestsOnly,
-        Limit::NoSecretScan,
+        Limit::SecretHistoryNotScanned,
         Limit::RobustnessRepeatOnly,
         Limit::NoRequirement,
         Limit::DependenciesNotLocked {

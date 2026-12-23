@@ -65,6 +65,7 @@ const PASS: &str = r#"{"tool":"pytest","exit_code":0,"project_deps":"ok","tests"
 const FAIL: &str = r#"{"tool":"pytest","exit_code":1,"project_deps":"ok","tests":{"total":2,"failed":1,"errors":0,"skipped":0},"failures":[{"test":"tests.t::test_f02_ko","kind":"failure","message":"m"}],"passed":["tests.t::test_f01_ok"],"coverage":null}"#;
 const AUDIT: &str = r#"{"tool":"pip_audit","exit_code":0,"project_deps":"ok","dependencies":3,"skipped":0,"vulnerabilities":[],"vulnerabilities_total":0}"#;
 const BANDIT: &str = r#"{"tool":"bandit","exit_code":0,"issues":[],"issues_total":0,"errors":0}"#;
+const SECRETS: &str = r#"{"tool":"gitleaks","total":0}"#;
 
 type Reply = Result<(String, u64), HostError>;
 
@@ -147,6 +148,7 @@ impl Host for Fake {
                     "python-test" => PASS,
                     "python-audit" => AUDIT,
                     "python-bandit" => BANDIT,
+                    "secrets-gitleaks" => SECRETS,
                     _ => "",
                 }
                 .to_owned(),
@@ -277,6 +279,9 @@ async fn a_full_campaign_runs_by_priority_and_traces_requirements() {
             "python-prepare",
             "python-test",
             "python-audit",
+            // Recherche de secrets : sa propre image, sans préparation.
+            "pull",
+            "secrets-gitleaks",
             "python-bandit",
             "python-test",
             "release"
@@ -285,8 +290,19 @@ async fn a_full_campaign_runs_by_priority_and_traces_requirements() {
     assert_eq!(state(&e).await, CampaignState::Completed);
     let r = result(&e).await;
     assert_eq!(r.controls_summary.non_conforme, 1, "{r:?}");
-    assert_eq!(r.controls_summary.conforme, 2, "{r:?}");
-    assert_eq!(r.budget.used_seconds, 8);
+    assert_eq!(r.controls_summary.conforme, 3, "{r:?}");
+    assert_eq!(r.budget.used_seconds, 9);
+    // Une seule preuve pour la recherche de secrets : son étape, sans préparation.
+    let secrets = r
+        .controls
+        .iter()
+        .find(|c| c.tool == Some(Tool::Gitleaks))
+        .unwrap_or_else(|| panic!("{r:?}"));
+    assert_eq!(
+        (secrets.status, secrets.evidence.len()),
+        (ControlStatus::Conforme, 1)
+    );
+    assert!(r.limits.contains(&Limit::SecretHistoryNotScanned));
     assert!(!r.budget.exhausted);
     // Priorité au risque : le contrôle en échec vient en tête.
     assert_eq!(r.controls[0].axis, Axis::Functional);
@@ -337,10 +353,17 @@ async fn an_unreachable_gateway_pauses_and_the_resume_keeps_finished_steps() {
     );
     assert_eq!(
         host.calls(),
-        ["pull", "python-audit", "python-bandit", "release"]
+        [
+            "pull",
+            "python-audit",
+            "pull",
+            "secrets-gitleaks",
+            "python-bandit",
+            "release"
+        ]
     );
     // Le temps des étapes déjà faites reste compté.
-    assert_eq!(result(&e).await.budget.used_seconds, 4);
+    assert_eq!(result(&e).await.budget.used_seconds, 5);
 }
 
 #[tokio::test]
@@ -465,7 +488,7 @@ async fn a_cancelled_campaign_stops_without_result() {
 }
 
 #[tokio::test]
-async fn a_refused_or_failed_preparation_leaves_every_control_unverified() {
+async fn a_refused_or_failed_preparation_leaves_every_control_of_the_component_unverified() {
     for (prepare, expected) in [
         (
             Err(HostError::Refused(GatewayErrorCode::ImageUnavailable)),
@@ -486,9 +509,23 @@ async fn a_refused_or_failed_preparation_leaves_every_control_unverified() {
             ok(execute(&e.storage, &host, &NO_AI, e.id).await),
             RunEnd::Completed
         );
-        assert_eq!(host.calls(), ["pull", "python-prepare", "release"]);
+        assert_eq!(
+            host.calls(),
+            [
+                "pull",
+                "python-prepare",
+                "pull",
+                "secrets-gitleaks",
+                "release"
+            ]
+        );
         let r = result(&e).await;
         for c in &r.controls {
+            // La recherche de secrets ne dépend pas de la préparation du composant.
+            if c.tool == Some(Tool::Gitleaks) {
+                assert_eq!(c.status, ControlStatus::Conforme);
+                continue;
+            }
             assert_eq!((c.status, c.reason), (ControlStatus::NonVerifie, expected));
             assert_eq!(c.evidence.len(), 1);
         }

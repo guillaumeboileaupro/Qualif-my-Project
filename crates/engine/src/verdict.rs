@@ -17,7 +17,7 @@ use qmp_contracts::{
     api::CampaignId,
     gateway::{ArtifactRef, GatewayErrorCode},
     observation::{FailureKind, Finding, Level, NotRunReason, Observation, ToolOutcome},
-    plan::{CampaignPlan, ComponentRoot, PlannedControl, Tool},
+    plan::{CampaignPlan, ComponentRoot, PlannedControl, PlannedStatus, Tool},
     result::{
         Anomaly, BudgetUse, CampaignResult, Confirmation, ControlResult, Limit, RequirementResult,
         Risk, RunMeasure, StatusCounts, Trace, TracedOutcome, VerdictReason,
@@ -243,6 +243,9 @@ fn security(runs: &ToolRuns) -> Verdict {
                     Confirmation::Unconfirmed,
                 ),
                 Finding::TestFailure { .. } => (Risk::Medium, Confirmation::Unconfirmed),
+                // Motif reconnu, valeur non vue : à confirmer par une personne, au risque
+                // le plus haut tant qu'elle ne l'a pas écarté.
+                Finding::Secret { .. } => (Risk::High, Confirmation::Unconfirmed),
             };
             Anomaly {
                 finding: f.clone(),
@@ -662,8 +665,12 @@ fn limits(input: &Assessment<'_>) -> Vec<Limit> {
     } else if plan.axes.contains(&Axis::Functional) {
         out.push(Limit::ExistingTestsOnly);
     }
-    if plan.axes.contains(&Axis::Security) {
-        out.push(Limit::NoSecretScan);
+    if plan
+        .controls
+        .iter()
+        .any(|c| c.tool == Some(Tool::Gitleaks) && c.status == PlannedStatus::Planned)
+    {
+        out.push(Limit::SecretHistoryNotScanned);
     }
     if plan.axes.contains(&Axis::Robustness) {
         out.push(Limit::RobustnessRepeatOnly);

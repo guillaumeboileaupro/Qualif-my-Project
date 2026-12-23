@@ -128,8 +128,22 @@ fn automatic_plan_is_explicit_for_a_mixed_repository() {
             Tool::NpmTest,
             Tool::NpmAudit,
             Tool::CargoTest,
-            Tool::CargoAudit
+            Tool::CargoAudit,
+            Tool::Gitleaks
         ]
+    );
+    // Secrets : une recherche sur tout le dépôt, Java compris, avec sa propre image sans langage.
+    let secrets: Vec<_> = p
+        .controls
+        .iter()
+        .filter(|c| c.tool == Some(Tool::Gitleaks))
+        .map(|c| (c.component.as_str(), c.axis))
+        .collect();
+    assert_eq!(secrets, [(".", Axis::Security)]);
+    assert!(
+        p.images
+            .iter()
+            .any(|i| i.language.is_none() && i.reference == qmp_adapters::secrets::REFERENCE)
     );
     // Outils et images figés pour Python (T07), JS/TS (T08) et Rust (T09).
     assert!(p.tools.iter().all(|t| t.version.is_some()), "{:?}", p.tools);
@@ -143,7 +157,7 @@ fn automatic_plan_is_explicit_for_a_mixed_repository() {
             .iter()
             .any(|t| t.version.as_deref() == Some("9.2.0"))
     );
-    assert_eq!(p.images.len(), 3);
+    assert_eq!(p.images.len(), 4);
     assert_eq!(p.downloads.len(), 6);
     assert!(p.network.preparation && !p.network.tests);
     assert_eq!(p.resources, ResourceBudget::DEFAULT);
@@ -166,6 +180,12 @@ fn custom_scope_restricts_axes_and_components() {
     assert_eq!(selected, vec!["api"]);
     assert!(p.controls.iter().all(|c| c.component.as_str() == "api"));
     assert!(p.controls.iter().all(|c| c.axis == Axis::Security));
+    // Secrets cherchés dans le seul composant choisi.
+    assert!(
+        p.controls
+            .iter()
+            .any(|c| c.tool == Some(Tool::Gitleaks) && c.component.as_str() == "api")
+    );
     let downloads: Vec<_> = p.downloads.iter().copied().collect();
     assert_eq!(
         downloads,
@@ -207,15 +227,35 @@ fn unknown_component_consent_and_budget_are_refused() {
 }
 
 #[test]
-fn repository_without_supported_technology_plans_nothing_to_run() {
-    let p = plan(
-        &manifest(&["go.mod", "main.go", "README.md"]),
-        &automatic(),
-        &AiRequest::default(),
+fn repository_without_supported_technology_only_has_its_secrets_searched() {
+    let m = manifest(&["go.mod", "main.go", "README.md"]);
+    let p = plan(&m, &automatic(), &AiRequest::default());
+    assert!(p.components.is_empty());
+    let controls: Vec<_> = p
+        .controls
+        .iter()
+        .map(|c| (c.component.as_str(), c.axis, c.tool, c.status))
+        .collect();
+    assert_eq!(
+        controls,
+        [(
+            ".",
+            Axis::Security,
+            Some(Tool::Gitleaks),
+            PlannedStatus::Planned
+        )]
     );
-    assert!(p.components.is_empty() && p.controls.is_empty() && p.tools.is_empty());
+    // Aucun téléchargement : l'image seule, sans réseau pendant l'analyse.
     assert!(p.downloads.is_empty() && !p.network.preparation);
     assert_eq!(p.unverified.len(), 1);
+    // Sans l'axe sécurité, rien à exécuter.
+    let functional = plan(
+        &m,
+        &custom(&[Axis::Functional], None),
+        &AiRequest::default(),
+    );
+    assert!(functional.controls.is_empty() && functional.tools.is_empty());
+    assert!(functional.images.is_empty());
 }
 
 #[test]

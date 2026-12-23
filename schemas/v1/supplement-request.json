@@ -75,6 +75,11 @@
           "description": "Scripts de test existants du `package.json`.",
           "type": "string",
           "const": "npm_test"
+        },
+        {
+          "description": "Recherche de secrets (gitleaks) sur les fichiers de l'instantané, quel que soit le langage.",
+          "type": "string",
+          "const": "gitleaks"
         }
       ]
     }

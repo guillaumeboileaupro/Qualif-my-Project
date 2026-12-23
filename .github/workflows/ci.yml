@@ -41,6 +41,8 @@ jobs:
         run: docker pull node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
       - name: Image Rust épinglée (qualification de l'adaptateur Rust, T09)
         run: docker pull rust@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539
+      - name: Image gitleaks épinglée (recherche de secrets dans le dépôt qualifié)
+        run: docker pull zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
       - name: Tests (dont contrats, fixtures, isolation Docker réelle, qualification des adaptateurs et campagne de bout en bout)
         env:
           # Sans Docker ou sans l'image, les tests d'isolation échouent au lieu d'être ignorés.
@@ -67,6 +69,7 @@ jobs:
           docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
           docker pull node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
           docker pull rust@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539
+          docker pull zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
       - name: Binaires
         run: cargo build --release --locked -p qmp-cli -p qmp-api -p qmp-gateway
       - name: Recette (binaires réels, dépôt mixte, interruption, export et purge)

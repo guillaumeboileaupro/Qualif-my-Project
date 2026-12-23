@@ -162,7 +162,7 @@ impl Unit {
     fn priority(&self) -> u8 {
         match self.tool {
             t if is_test_tool(t) && self.axes.contains(&Axis::Functional) => 0,
-            Tool::PipAudit | Tool::NpmAudit | Tool::CargoAudit => 1,
+            Tool::PipAudit | Tool::NpmAudit | Tool::CargoAudit | Tool::Gitleaks => 1,
             Tool::Bandit => 2,
             _ => 3,
         }
@@ -183,7 +183,8 @@ fn units(plan: &CampaignPlan) -> Vec<Unit> {
             unit.axes.insert(c.axis);
             continue;
         }
-        // Deux écosystèmes peuvent partager un dossier : l'outil désigne le bon langage.
+        // Deux écosystèmes peuvent partager un dossier : l'outil désigne le bon langage. La
+        // recherche de secrets n'a pas de langage : son image est celle du plan sans langage.
         let language = plan
             .components
             .iter()
@@ -193,7 +194,13 @@ fn units(plan: &CampaignPlan) -> Vec<Unit> {
         let image = plan
             .images
             .iter()
-            .find(|i| Some(i.language) == language)
+            .find(|i| {
+                if tool == Tool::Gitleaks {
+                    i.language.is_none()
+                } else {
+                    language.is_some() && i.language == language
+                }
+            })
             .and_then(|i| i.digest.clone());
         out.push(Unit {
             component: c.component.clone(),
@@ -433,39 +440,42 @@ impl<H: Host> Session<'_, H> {
                 evidence: Vec::new(),
             });
         };
-        let step = prepare_step_for(unit.tool);
-        let key = (unit.component.clone(), step);
-        if !self.prepared.contains_key(&key) {
-            let done = self.record(unit, image, step, 1, None).await?;
-            self.prepared.insert(key.clone(), done);
-        }
-        let Some(Some((preparation, proof))) = self.prepared.get(&key).cloned() else {
-            return Ok(Attempt::BudgetExhausted);
-        };
-        match preparation.issue {
-            StepIssue::Refused { code } => {
-                return Ok(Attempt::Refused {
-                    code,
-                    evidence: vec![proof],
-                });
+        let mut evidence = Vec::new();
+        // La recherche de secrets n'a pas de préparation.
+        if let Some(step) = prepare_step_for(unit.tool) {
+            let key = (unit.component.clone(), step);
+            if !self.prepared.contains_key(&key) {
+                let done = self.record(unit, image, step, 1, None).await?;
+                self.prepared.insert(key.clone(), done);
             }
-            // Préparation en échec : l'outil ne pourrait rien analyser.
-            StepIssue::Ran { report } if !prepared(&report) => {
-                return Ok(Attempt::Observed {
-                    observation: Observation::not_run(unit.tool, NotRunReason::NotPrepared),
-                    duration_ms: 0,
-                    evidence: vec![proof],
-                });
+            let Some(Some((preparation, proof))) = self.prepared.get(&key).cloned() else {
+                return Ok(Attempt::BudgetExhausted);
+            };
+            match preparation.issue {
+                StepIssue::Refused { code } => {
+                    return Ok(Attempt::Refused {
+                        code,
+                        evidence: vec![proof],
+                    });
+                }
+                // Préparation en échec : l'outil ne pourrait rien analyser.
+                StepIssue::Ran { report } if !prepared(&report) => {
+                    return Ok(Attempt::Observed {
+                        observation: Observation::not_run(unit.tool, NotRunReason::NotPrepared),
+                        duration_ms: 0,
+                        evidence: vec![proof],
+                    });
+                }
+                StepIssue::Ran { .. } => evidence.push(proof),
             }
-            StepIssue::Ran { .. } => {}
         }
-        let Some((record, evidence)) = self
+        let Some((record, proof)) = self
             .record(unit, image, step_for(unit.tool), run, unit.overlay.as_ref())
             .await?
         else {
             return Ok(Attempt::BudgetExhausted);
         };
-        let evidence = vec![proof, evidence];
+        evidence.push(proof);
         Ok(match record.issue {
             StepIssue::Refused { code } => Attempt::Refused { code, evidence },
             StepIssue::Ran { report } => Attempt::Observed {
