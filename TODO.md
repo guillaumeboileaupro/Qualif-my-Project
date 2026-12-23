@@ -18,6 +18,6 @@
 
 ## Après la V1
 
-- [ ] Recherche de secrets dans le dépôt qualifié (F06). PR #31 ouverte, CI en cours ; aucune revue humaine indépendante. Décisions du propriétaire (2026-12-23) : gitleaks en conteneur, fichiers du commit seulement. Non fait : historique Git.
+- [ ] Recherche de secrets dans le dépôt qualifié (F06). PR #31 ouverte, CI verte ; aucune revue humaine indépendante. Décisions du propriétaire (2026-12-23) : gitleaks en conteneur, fichiers du commit seulement. Non fait : historique Git.
 
 Chaque tâche exige les critères du DEV_PLAN.md, preuves de tests, CI verte, PR revue et fusionnée. Aucun item coché sur simple déclaration. Aucun seuil arbitraire de couverture. Les choix non validés restent ouverts.
