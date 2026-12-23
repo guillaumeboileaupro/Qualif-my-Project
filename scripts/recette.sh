@@ -3,12 +3,13 @@
 # dépôt synthétique mixte (Python, JS/TS, Rust et une technologie non prise en charge).
 #
 # Parcours : enregistrement, spécifications documentées, plan, approbation, arrêt brutal du serveur
-# pendant la campagne puis reprise, résultats et traçabilité, export, vérification (qmp, clé
-# publique, OpenSSL, sha256sum), purge ; puis un second commit sans spécification, au référentiel
-# inféré non validé.
+# pendant la campagne puis reprise, résultats, traçabilité et secret factice localisé, export,
+# vérification (qmp, clé publique, OpenSSL, sha256sum), purge ; puis un second commit sans
+# spécification, au référentiel inféré non validé.
 #
 # Prérequis : Linux, Git, Docker, Python 3, OpenSSL 3, curl, les images épinglées des adaptateurs
-# et l'accès réseau de leurs étapes de préparation (PyPI, npm, crates.io). Durée : quelques minutes.
+# et de gitleaks, et l'accès réseau de leurs étapes de préparation (PyPI, npm, crates.io).
+# Durée : quelques minutes.
 #
 # Au démarrage, la passerelle supprime les conteneurs `qmp` de l'hôte : le script refuse donc de
 # tourner si une campagne est en cours sur cette machine.
@@ -95,6 +96,11 @@ cp -R "$FIXTURES/rust-anomalies" "$REPO/core"
 find "$REPO" -name '*.fixture' | while read -r f; do mv "$f" "${f%.fixture}"; done
 # Technologie non prise en charge : signalée, jamais vérifiée.
 mkdir -p "$REPO/tools" && printf 'module example.com/tools\n\ngo 1.22\n' > "$REPO/tools/go.mod"
+# Secret factice, assemblé ici (détection de secrets de la CI), dans la partie non prise en
+# charge : la recherche de secrets couvre tout le dépôt. Format inconnu de l'expurgation : s'il
+# sortait du conteneur, rien ne le masquerait.
+SECRET="sk_live_$(printf '%s' 4eC39HqLyjWDarjtT1zdp7dc)"
+printf 'STRIPE=%s\n' "$SECRET" > "$REPO/tools/deploy.env"
 cat > "$REPO/py/tests/test_exigences.py" <<'EOF'
 from calc.ops import add, is_even
 
@@ -250,13 +256,19 @@ for c in r["controls"]:
     assert c["justification"], c
     if c["status"] in ("conforme", "non_conforme"):
         assert c["evidence"], c
+has(".", "security", "gitleaks", "non_verifie")
+secrets = [c for c in r["controls"] if c.get("tool") == "gitleaks"]
+assert [a["finding"] for a in secrets[0]["anomalies"]] == [{"kind": "secret",
+    "rule": "stripe-access-token", "path": "tools/deploy.env", "line": 1}], secrets
+assert secrets[0]["anomalies"][0]["risk"] == "high", secrets
 limits = {l["code"] for l in r["limits"]}
-for code in ("not_a_certification", "technology_not_verified", "tests_not_named"):
+for code in ("not_a_certification", "technology_not_verified", "tests_not_named",
+             "secret_history_not_scanned"):
     assert code in limits, (code, limits)
 assert [u["language"] for u in r["unverified"]] == ["go"], r["unverified"]
 print(f"    {len(r['controls'])} controles, {len(r['requirements'])} exigences")
 EOF
-ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, F02 en echec, F01 et F03 non verifiees, Go signale"
+ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, secret factice localise, F02 en echec, F01 et F03 non verifiees, Go signale"
 
 # --- Export, vérification, purge ---------------------------------------------------------------
 qmp export "$CAMPAIGN" --output "$W/campagne.zip" >/dev/null
@@ -271,6 +283,7 @@ for file in report.html report.json report.pdf junit.xml report.sarif; do
   [ -s "$W/extrait/$file" ] || fail "$file absent de l'archive"
 done
 if grep -rqF "$TOKEN" "$W/extrait"; then fail "jeton dans l'archive"; fi
+if grep -rqF "${SECRET#sk_live_}" "$W/extrait"; then fail "secret du depot dans l'archive"; fi
 if grep -rq "PRIVATE KEY" "$W/extrait"; then fail "cle privee dans l'archive"; fi
 ok "archive exportee et verifiee : qmp (cle publique), sha256sum, OpenSSL ; cinq rapports"
 qmp purge "$CAMPAIGN" "$W/campagne.zip" >/dev/null

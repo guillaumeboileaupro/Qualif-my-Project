@@ -595,7 +595,15 @@
           ]
         },
         "language": {
-          "$ref": "#/$defs/Language"
+          "description": "Langage de l'adaptateur ; absent pour l'image d'un outil commun à tous les langages\n(recherche de secrets).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Language"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "reference": {
           "description": "Référence de l'image, sans étiquette.",
@@ -604,7 +612,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "language",
         "reference"
       ]
     },
@@ -815,6 +822,11 @@
           "description": "Scripts de test existants du `package.json`.",
           "type": "string",
           "const": "npm_test"
+        },
+        {
+          "description": "Recherche de secrets (gitleaks) sur les fichiers de l'instantané, quel que soit le langage.",
+          "type": "string",
+          "const": "gitleaks"
         }
       ]
     },

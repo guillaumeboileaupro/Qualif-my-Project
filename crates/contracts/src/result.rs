@@ -198,8 +198,12 @@ pub enum Limit {
     ComponentsNotSelected { components: Vec<ComponentRoot> },
     /// Seuls les tests existants du dépôt sont exécutés.
     ExistingTestsOnly,
-    /// Aucune recherche de secrets dans le code.
+    /// Aucune recherche de secrets dans le code. Résultats antérieurs à la recherche de secrets
+    /// seulement : n'est plus produite.
     NoSecretScan,
+    /// Secrets recherchés dans les fichiers du commit qualifié seulement : l'historique Git
+    /// (secrets supprimés depuis) n'est pas analysé.
+    SecretHistoryNotScanned,
     /// Robustesse limitée à la répétition des tests existants.
     RobustnessRepeatOnly,
     /// Budget de temps épuisé : des étapes n'ont pas été exécutées.

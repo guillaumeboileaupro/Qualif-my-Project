@@ -449,8 +449,15 @@ fn sarif_reports_only_compatible_tools_and_real_positions() {
     audit["anomalies"] = json!([anomaly(advisory, "high")]);
     audit["anomalies_total"] = json!(1);
     audit["reason"] = json!({"code": "partial_analysis"});
+    let mut secrets = bandit.clone();
+    secrets["tool"] = json!("gitleaks");
+    secrets["anomalies"] = json!([anomaly(
+        json!({"kind": "secret", "rule": "github-pat", "path": "conf/settings.py", "line": 12}),
+        "high"
+    )]);
+    secrets["anomalies_total"] = json!(1);
     // Contrôle C1 (pytest) hors SARIF, C2 (bandit) non exécuté.
-    result["controls"] = json!([result["controls"][0], base, bandit, audit]);
+    result["controls"] = json!([result["controls"][0], base, bandit, audit, secrets]);
     plan["components"] = json!([{"root": "back", "language": "python",
         "manifests": ["back/pyproject.toml"], "lockfiles": [], "frameworks": [], "selected": true}]);
     input.result = typed(result);
@@ -460,7 +467,7 @@ fn sarif_reports_only_compatible_tools_and_real_positions() {
     let bytes = fs::read(dir.path().join("report.sarif")).unwrap_or_else(|e| panic!("{e}"));
     let sarif: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{e}"));
     let runs = sarif["runs"].as_array().cloned().unwrap_or_default();
-    assert_eq!(runs.len(), 3, "{sarif}");
+    assert_eq!(runs.len(), 4, "{sarif}");
     // Pas exécuté : ce n'est pas une analyse sans constat.
     assert_eq!(runs[0]["invocations"][0]["executionSuccessful"], false);
     assert_eq!(runs[0]["results"], json!([]));
@@ -483,6 +490,21 @@ fn sarif_reports_only_compatible_tools_and_real_positions() {
     assert_eq!(
         found["locations"][0]["physicalLocation"],
         json!({"artifactLocation": {"uri": "back/pyproject.toml"}})
+    );
+    // Secret : position exacte, règle, jamais de valeur.
+    assert_eq!(runs[3]["tool"]["driver"]["name"], "gitleaks");
+    let found = &runs[3]["results"][0];
+    assert_eq!(
+        (&found["level"], &found["ruleId"]),
+        (&json!("error"), &json!("github-pat"))
+    );
+    assert_eq!(
+        found["locations"][0]["physicalLocation"],
+        json!({"artifactLocation": {"uri": "back/conf/settings.py"}, "region": {"startLine": 12}})
+    );
+    assert_eq!(
+        found["message"]["text"],
+        "conf/settings.py:12 : secret potentiel (github-pat), valeur non reproduite"
     );
 }
 

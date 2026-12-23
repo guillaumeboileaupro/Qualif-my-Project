@@ -166,6 +166,13 @@ pub enum Finding {
         aliases: Vec<String>,
         fix_versions: Vec<String>,
     },
+    /// Secret potentiel : la règle et l'emplacement, jamais la valeur ni la ligne qui la porte.
+    Secret {
+        rule: String,
+        /// Chemin relatif au composant.
+        path: String,
+        line: u32,
+    },
 }
 
 /// Texte borné, sans caractère de contrôle.

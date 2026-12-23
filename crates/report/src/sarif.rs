@@ -1,4 +1,5 @@
-//! Rapport SARIF 2.1.0, pour les contrôles compatibles : analyse statique et audit de dépendances.
+//! Rapport SARIF 2.1.0, pour les contrôles compatibles : analyse statique, audit de dépendances et
+//! recherche de secrets.
 //! Les échecs de tests n'ont pas de position dans le code : ils restent dans les autres rapports.
 
 use std::{collections::BTreeSet, fmt::Write as _};
@@ -15,7 +16,7 @@ use crate::text;
 const fn compatible(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Bandit | Tool::PipAudit | Tool::NpmAudit | Tool::CargoAudit
+        Tool::Bandit | Tool::PipAudit | Tool::NpmAudit | Tool::CargoAudit | Tool::Gitleaks
     )
 }
 
@@ -63,7 +64,8 @@ fn result(plan: &CampaignPlan, c: &ControlResult, tool: Tool, a: &Anomaly) -> Op
         Finding::TestFailure { .. } => return None,
         Finding::CodeIssue {
             rule, path, line, ..
-        } => {
+        }
+        | Finding::Secret { rule, path, line } => {
             let file = uri(&in_repository(&c.component, path));
             let mut physical = json!({"artifactLocation": {"uri": file}});
             // SARIF compte les lignes à partir de 1.

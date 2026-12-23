@@ -125,6 +125,9 @@ pub fn finding(f: &Finding) -> String {
             message,
             ..
         } => format!("{path}:{line} : {rule}, {message}"),
+        Finding::Secret { rule, path, line } => {
+            format!("{path}:{line} : secret potentiel ({rule}), valeur non reproduite")
+        }
         Finding::Vulnerability {
             package,
             version,
@@ -275,6 +278,9 @@ pub fn limit(l: &Limit) -> String {
         }
         Limit::ExistingTestsOnly => fixed("Seuls les tests existants du dépôt sont exécutés."),
         Limit::NoSecretScan => fixed("Aucune recherche de secrets dans le code."),
+        Limit::SecretHistoryNotScanned => fixed(
+            "Secrets recherchés dans les fichiers du commit seulement : l'historique Git n'est pas analysé.",
+        ),
         Limit::RobustnessRepeatOnly => {
             fixed("Robustesse limitée à la répétition des tests existants.")
         }

@@ -14,13 +14,13 @@ pub mod verdict;
 
 use std::collections::BTreeSet;
 
-use qmp_adapters::{adapter_for, detect, downloads_for, tool_version};
+use qmp_adapters::{adapter_for, detect, downloads_for, secrets, tool_version};
 use qmp_contracts::{
     api::{AiRequest, Approval, CampaignScope},
     gateway::{ArtifactRef, SnapshotManifest},
     plan::{
         AiPolicy, CampaignPlan, ComponentRoot, NetworkPolicy, NotVerifiedReason, PlannedControl,
-        PlannedImage, PlannedStatus, PlannedTool, ResourceBudget,
+        PlannedImage, PlannedStatus, PlannedTool, ResourceBudget, Tool,
     },
 };
 use qmp_domain::{Axis, ImageDigest};
@@ -113,7 +113,7 @@ pub fn build_plan(
                 });
                 downloads.extend(downloads_for(tool).iter().copied());
                 images.insert(PlannedImage {
-                    language: component.language,
+                    language: Some(component.language),
                     reference: adapter.image.to_owned(),
                     digest: adapter
                         .image_digest
@@ -130,6 +130,9 @@ pub fn build_plan(
                 });
             }
         }
+    }
+    if axes.contains(&Axis::Security) {
+        plan_secret_scan(wanted, &mut controls, &mut tools, &mut images);
     }
     Ok(CampaignPlan {
         commit_sha: manifest.commit_sha.clone(),
@@ -152,6 +155,38 @@ pub fn build_plan(
         supplements: Vec::new(),
         patch: None,
     })
+}
+
+/// Recherche de secrets : tout le dépôt, langages non pris en charge compris ; seulement les
+/// composants choisis si le périmètre en désigne.
+fn plan_secret_scan(
+    wanted: Option<&BTreeSet<ComponentRoot>>,
+    controls: &mut Vec<PlannedControl>,
+    tools: &mut BTreeSet<PlannedTool>,
+    images: &mut BTreeSet<PlannedImage>,
+) {
+    let roots: Vec<ComponentRoot> = wanted.map_or_else(
+        || vec![ComponentRoot::repository()],
+        |w| w.iter().cloned().collect(),
+    );
+    for root in roots {
+        controls.push(PlannedControl {
+            component: root,
+            axis: Axis::Security,
+            tool: Some(Tool::Gitleaks),
+            status: PlannedStatus::Planned,
+            reason: None,
+        });
+    }
+    tools.insert(PlannedTool {
+        tool: Tool::Gitleaks,
+        version: tool_version(Tool::Gitleaks).map(str::to_owned),
+    });
+    images.insert(PlannedImage {
+        language: None,
+        reference: secrets::REFERENCE.to_owned(),
+        digest: ImageDigest::try_from(secrets::IMAGE.to_owned()).ok(),
+    });
 }
 
 /// Forme canonique d'un plan (JSON compact) et son empreinte SHA-256.

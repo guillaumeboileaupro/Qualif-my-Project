@@ -63,10 +63,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Images des adaptateurs (épinglées dans le code) et images ajoutées explicitement.
-    let allowed: BTreeSet<ImageDigest> = qmp_adapters::REGISTRY
-        .iter()
-        .filter_map(|a| a.image_digest)
+    // Images épinglées dans le code (adaptateurs, recherche de secrets) et images ajoutées
+    // explicitement.
+    let allowed: BTreeSet<ImageDigest> = qmp_adapters::images()
         .filter_map(|d| ImageDigest::try_from(d.to_owned()).ok())
         .chain(args.allowed_images)
         .collect();

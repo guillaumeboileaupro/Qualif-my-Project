@@ -774,6 +774,35 @@
             "aliases",
             "fix_versions"
           ]
+        },
+        {
+          "description": "Secret potentiel : la règle et l'emplacement, jamais la valeur ni la ligne qui la porte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "secret"
+            },
+            "line": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "path": {
+              "description": "Chemin relatif au composant.",
+              "type": "string"
+            },
+            "rule": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "rule",
+            "path",
+            "line"
+          ]
         }
       ]
     },
@@ -922,12 +951,26 @@
           ]
         },
         {
-          "description": "Aucune recherche de secrets dans le code.",
+          "description": "Aucune recherche de secrets dans le code. Résultats antérieurs à la recherche de secrets\nseulement : n'est plus produite.",
           "type": "object",
           "properties": {
             "code": {
               "type": "string",
               "const": "no_secret_scan"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Secrets recherchés dans les fichiers du commit qualifié seulement : l'historique Git\n(secrets supprimés depuis) n'est pas analysé.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "secret_history_not_scanned"
             }
           },
           "additionalProperties": false,
@@ -1479,6 +1522,11 @@
           "description": "Scripts de test existants du `package.json`.",
           "type": "string",
           "const": "npm_test"
+        },
+        {
+          "description": "Recherche de secrets (gitleaks) sur les fichiers de l'instantané, quel que soit le langage.",
+          "type": "string",
+          "const": "gitleaks"
         }
       ]
     },

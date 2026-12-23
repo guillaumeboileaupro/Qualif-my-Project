@@ -62,6 +62,8 @@ pub const fn downloads_for(tool: Tool) -> &'static [DownloadSource] {
             DownloadSource::RustsecAdvisories,
             DownloadSource::RustsecReleases,
         ],
+        // Image seule, sans téléchargement ni réseau à l'exécution.
+        Tool::Gitleaks => &[],
     }
 }
 
@@ -72,7 +74,10 @@ pub const fn tool_version(tool: Tool) -> Option<&'static str> {
         Some(v) => Some(v),
         None => match crate::node::version(tool) {
             Some(v) => Some(v),
-            None => crate::rust::version(tool),
+            None => match crate::rust::version(tool) {
+                Some(v) => Some(v),
+                None => crate::secrets::version(tool),
+            },
         },
     }
 }
