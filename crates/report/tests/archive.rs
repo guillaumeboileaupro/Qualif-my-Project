@@ -451,11 +451,19 @@ fn sarif_reports_only_compatible_tools_and_real_positions() {
     audit["reason"] = json!({"code": "partial_analysis"});
     let mut secrets = bandit.clone();
     secrets["tool"] = json!("gitleaks");
-    secrets["anomalies"] = json!([anomaly(
-        json!({"kind": "secret", "rule": "github-pat", "path": "conf/settings.py", "line": 12}),
-        "high"
-    )]);
-    secrets["anomalies_total"] = json!(1);
+    let old = "c".repeat(40);
+    secrets["anomalies"] = json!([
+        anomaly(
+            json!({"kind": "secret", "rule": "github-pat", "path": "conf/settings.py", "line": 12}),
+            "high"
+        ),
+        anomaly(
+            json!({"kind": "secret", "rule": "aws-access-token", "path": "old.env", "line": 3,
+                "commit": old}),
+            "high"
+        ),
+    ]);
+    secrets["anomalies_total"] = json!(2);
     // Contrôle C1 (pytest) hors SARIF, C2 (bandit) non exécuté.
     result["controls"] = json!([result["controls"][0], base, bandit, audit, secrets]);
     plan["components"] = json!([{"root": "back", "language": "python",
@@ -505,6 +513,20 @@ fn sarif_reports_only_compatible_tools_and_real_positions() {
     assert_eq!(
         found["message"]["text"],
         "conf/settings.py:12 : secret potentiel (github-pat), valeur non reproduite"
+    );
+    assert!(found["properties"].get("commit").is_none());
+    // Secret de l'historique : emplacement dans le commit qui l'a ajouté, commit en propriété.
+    let found = &runs[3]["results"][1];
+    assert_eq!(found["properties"]["commit"], json!(old));
+    assert_eq!(
+        found["locations"][0]["physicalLocation"],
+        json!({"artifactLocation": {"uri": "back/old.env"}, "region": {"startLine": 3}})
+    );
+    assert_eq!(
+        found["message"]["text"],
+        format!(
+            "old.env:3 : secret potentiel (aws-access-token) ajouté par le commit {old}, valeur non reproduite"
+        )
     );
 }
 

@@ -174,12 +174,14 @@ impl GitOps {
     pub fn new(cfg: GitConfig) -> Result<Self, GitError> {
         create_private_dir(&cfg.data_dir)?;
         create_private_dir(&cfg.data_dir.join("mirrors"))?;
-        let snapshots = cfg.data_dir.join("snapshots");
-        create_private_dir(&snapshots)?;
-        for entry in fs::read_dir(&snapshots)? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with(".tmp-") {
-                remove_tree(&entry.path())?;
+        for cache in ["snapshots", "history"] {
+            let dir = cfg.data_dir.join(cache);
+            create_private_dir(&dir)?;
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().starts_with(".tmp-") {
+                    remove_tree(&entry.path())?;
+                }
             }
         }
         let roots = cfg
@@ -200,6 +202,15 @@ impl GitOps {
     #[must_use]
     pub fn snapshot_dir(&self, sha: &CommitSha) -> PathBuf {
         self.cfg.data_dir.join("snapshots").join(sha.as_str())
+    }
+
+    /// Historique Git d'un SHA : dépôt nu de la passerelle (ref `refs/heads/qmp`).
+    #[must_use]
+    pub fn history_dir(&self, sha: &CommitSha) -> PathBuf {
+        self.cfg
+            .data_dir
+            .join("history")
+            .join(format!("{}.git", sha.as_str()))
     }
 
     /// Commande Git sur un dépôt :
@@ -369,16 +380,7 @@ impl GitOps {
     ) -> Result<SnapshotManifest, GitError> {
         // Le dépôt demandé est validé et doit contenir le SHA avant toute réutilisation du
         // cache : un instantané produit pour un autre dépôt ne sert jamais de preuve à celui-ci.
-        let mut repo = self.repo(source, false)?;
-        if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
-            // SHA absent du miroir : une mise à jour peut l'apporter.
-            if matches!(source, ProjectSource::Github { .. }) {
-                repo = self.repo(source, true)?;
-            }
-            if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
-                return Err(GitError::RefNotFound);
-            }
-        }
+        let repo = self.checked_repo(source, sha)?;
         let final_dir = self.snapshot_dir(sha);
         let manifest_path = final_dir.join("manifest.json");
         if manifest_path.is_file() {
@@ -406,6 +408,115 @@ impl GitOps {
                 Err(e)
             }
         }
+    }
+
+    /// Dépôt validé contenant le SHA ; un miroir GitHub est mis à jour s'il ne l'a pas encore.
+    fn checked_repo(&self, source: &ProjectSource, sha: &CommitSha) -> Result<Repo, GitError> {
+        let mut repo = self.repo(source, false)?;
+        if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
+            // SHA absent du miroir : une mise à jour peut l'apporter.
+            if matches!(source, ProjectSource::Github { .. }) {
+                repo = self.repo(source, true)?;
+            }
+            if self.rev_parse(&repo, sha.as_str())?.as_ref() != Some(sha) {
+                return Err(GitError::RefNotFound);
+            }
+        }
+        Ok(repo)
+    }
+
+    /// Historique d'un SHA, pour la recherche de secrets : dépôt nu propre à la passerelle,
+    /// réduit aux commits accessibles depuis ce SHA (ni autres branches, ni étiquettes), en
+    /// lecture seule ; idempotent (un historique existant est réutilisé).
+    ///
+    /// - Le dépôt source n'est que lu : aucune ref, aucun objet n'y est écrit.
+    /// - Récupération locale seulement (`protocol.allow=never` sauf `file`), sans récupération
+    ///   implicite (`GIT_NO_LAZY_FETCH`) ni modèles (`--template=`, donc aucun crochet).
+    /// - Dépôt source superficiel : l'historique l'est aussi (fichier `shallow`), et l'étape le
+    ///   déclare.
+    ///
+    /// # Errors
+    /// Voir [`GitError`] ; [`GitError::TooLarge`] au-delà de la taille maximale de l'instantané.
+    /// Aucun historique partiel ne subsiste en cas d'échec.
+    pub fn history(&self, source: &ProjectSource, sha: &CommitSha) -> Result<PathBuf, GitError> {
+        let repo = self.checked_repo(source, sha)?;
+        let final_dir = self.history_dir(sha);
+        if final_dir.join("HEAD").is_file() {
+            return Ok(final_dir);
+        }
+        let tmp = self
+            .cfg
+            .data_dir
+            .join("history")
+            .join(format!(".tmp-{}", uuid::Uuid::new_v4()));
+        match self.write_history(&repo, sha, &tmp) {
+            Ok(()) => {
+                fs::rename(&tmp, &final_dir)?;
+                Ok(final_dir)
+            }
+            Err(e) => {
+                let _ = remove_tree(&tmp);
+                Err(e)
+            }
+        }
+    }
+
+    fn write_history(&self, source: &Repo, sha: &CommitSha, tmp: &Path) -> Result<(), GitError> {
+        let init = process::command(
+            &self.cfg.git,
+            [
+                std::ffi::OsStr::new("init"),
+                std::ffi::OsStr::new("--bare"),
+                std::ffi::OsStr::new("--quiet"),
+                std::ffi::OsStr::new("--template="),
+                tmp.as_os_str(),
+            ],
+        );
+        let (status, _) = process::output(init, self.cfg.timeout, 1024 * 1024)?;
+        if !status.success() {
+            return Err(GitError::Internal("init de l'historique".to_owned()));
+        }
+        fs::set_permissions(tmp, fs::Permissions::from_mode(0o700))?;
+        let history = Repo {
+            git_dir: tmp.to_path_buf(),
+            local: true,
+        };
+        let from = source
+            .git_dir
+            .to_str()
+            .ok_or_else(|| GitError::Internal("chemin du depot".to_owned()))?;
+        let refspec = format!("{}:refs/heads/qmp", sha.as_str());
+        let mut fetch = self.git(
+            &history,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--update-shallow",
+                from,
+                &refspec,
+            ],
+        );
+        fetch.env("GIT_NO_LAZY_FETCH", "1");
+        let (status, _) = process::output(fetch, self.cfg.timeout, 1024 * 1024)?;
+        // `fetch` peut réussir en refusant la ref : seul le SHA obtenu fait foi.
+        if !status.success() || self.rev_parse(&history, "refs/heads/qmp")?.as_ref() != Some(sha) {
+            return Err(GitError::Internal("historique".to_owned()));
+        }
+        if self
+            .run_ok(&history, &["symbolic-ref", "HEAD", "refs/heads/qmp"])?
+            .is_none()
+        {
+            return Err(GitError::Internal("historique".to_owned()));
+        }
+        if tree_size(tmp)? > self.cfg.max_total_bytes {
+            return Err(GitError::TooLarge);
+        }
+        seal_readable(tmp)
     }
 
     fn write_snapshot(
@@ -583,6 +694,39 @@ fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), GitError> {
     file.write_all(content)?;
     file.sync_all()?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+/// Taille cumulée des fichiers d'un dossier (liens non suivis).
+fn tree_size(dir: &Path) -> Result<u64, GitError> {
+    let mut total = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        total += if meta.is_dir() {
+            tree_size(&entry.path())?
+        } else {
+            meta.len()
+        };
+    }
+    Ok(total)
+}
+
+/// Lecture seule pour tous : fichiers 0444, dossiers 0555, des feuilles vers la racine. Les liens
+/// symboliques (aucun attendu dans un dépôt nu créé sans modèles) sont refusés.
+fn seal_readable(dir: &Path) -> Result<(), GitError> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            seal_readable(&entry.path())?;
+        } else if kind.is_file() {
+            fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o444))?;
+        } else {
+            return Err(GitError::Internal("entree inattendue".to_owned()));
+        }
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555))?;
     Ok(())
 }
 

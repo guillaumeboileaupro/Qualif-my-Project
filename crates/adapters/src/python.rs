@@ -358,6 +358,7 @@ fn pytest(line: &str) -> Result<Observation, NotRunReason> {
         findings_total: raw.failed.saturating_add(raw.errors),
         findings,
         skipped: 0,
+        history: None,
     })
 }
 
@@ -391,6 +392,7 @@ fn bandit(line: &str) -> Result<Observation, NotRunReason> {
         findings_total: s.issues_total.max(count(findings.len())),
         findings,
         skipped: s.errors,
+        history: None,
     })
 }
 
@@ -427,6 +429,7 @@ fn audit(line: &str) -> Result<Observation, NotRunReason> {
         findings_total: s.vulnerabilities_total.max(count(findings.len())),
         findings,
         skipped: s.skipped,
+        history: None,
     })
 }
 

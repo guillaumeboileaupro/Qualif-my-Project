@@ -130,6 +130,7 @@ fn env_limited(with_runner: bool, limit: usize) -> Env {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             network: false,
             deps,
+            history: false,
         };
         let steps = StepRegistry::default()
             .with(

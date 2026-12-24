@@ -401,6 +401,7 @@ fn cargo_test(header: &str, body: &str) -> Result<Observation, NotRunReason> {
         },
         findings,
         skipped: 0,
+        history: None,
     })
 }
 
@@ -467,6 +468,7 @@ fn audit(header: &str, body: &str) -> Result<Observation, NotRunReason> {
         findings_total: v.count,
         findings,
         skipped: 0,
+        history: None,
     })
 }
 

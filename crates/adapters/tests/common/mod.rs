@@ -124,6 +124,7 @@ impl<'a> Session<'a> {
                 limits: LIMITS,
                 deps_archive: Some(&self.archive),
                 overlay: None,
+                history: None,
             })
             .unwrap_or_else(|e| panic!("{id}: {e}"))
     }

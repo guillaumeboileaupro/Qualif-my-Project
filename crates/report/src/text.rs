@@ -125,9 +125,21 @@ pub fn finding(f: &Finding) -> String {
             message,
             ..
         } => format!("{path}:{line} : {rule}, {message}"),
-        Finding::Secret { rule, path, line } => {
-            format!("{path}:{line} : secret potentiel ({rule}), valeur non reproduite")
-        }
+        Finding::Secret {
+            rule,
+            path,
+            line,
+            commit: None,
+        } => format!("{path}:{line} : secret potentiel ({rule}), valeur non reproduite"),
+        Finding::Secret {
+            rule,
+            path,
+            line,
+            commit: Some(commit),
+        } => format!(
+            "{path}:{line} : secret potentiel ({rule}) ajouté par le commit {}, valeur non reproduite",
+            commit.as_str()
+        ),
         Finding::Vulnerability {
             package,
             version,
@@ -280,6 +292,9 @@ pub fn limit(l: &Limit) -> String {
         Limit::NoSecretScan => fixed("Aucune recherche de secrets dans le code."),
         Limit::SecretHistoryNotScanned => fixed(
             "Secrets recherchés dans les fichiers du commit seulement : l'historique Git n'est pas analysé.",
+        ),
+        Limit::SecretHistoryShallow => fixed(
+            "Historique Git superficiel : les commits antérieurs à sa limite ne sont pas analysés par la recherche de secrets.",
         ),
         Limit::RobustnessRepeatOnly => {
             fixed("Robustesse limitée à la répétition des tests existants.")

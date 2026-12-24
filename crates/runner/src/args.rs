@@ -31,6 +31,9 @@ pub const DEPS_ARCHIVE_MOUNT: &str = "/deps.tar";
 /// Fichiers complémentaires (tests ajoutés), montés en lecture seule et copiés sur la copie de
 /// travail, après la source.
 pub const OVERLAY_MOUNT: &str = "/overlay";
+/// Historique Git du commit qualifié (dépôt nu préparé par la passerelle), monté en lecture seule
+/// pour les seules étapes qui le demandent.
+pub const HISTORY_MOUNT: &str = "/history";
 /// Variable portant le dossier du composant, relatif à la racine du dépôt (validé en amont).
 pub const COMPONENT_ENV: &str = "QMP_COMPONENT";
 
@@ -59,6 +62,8 @@ pub struct ContainerSpec<'a> {
     pub deps_archive: Option<&'a Path>,
     /// Dossier des fichiers complémentaires, monté en lecture seule.
     pub overlay: Option<&'a Path>,
+    /// Historique Git (dépôt nu), monté en lecture seule.
+    pub history: Option<&'a Path>,
     /// Commande de l'étape (registre figé).
     pub argv: &'a [String],
     /// Réseau ouvert : étape de préparation uniquement.
@@ -154,6 +159,13 @@ pub fn run_args(spec: &ContainerSpec<'_>) -> Vec<OsString> {
         args.push("--mount".into());
         args.push(mount);
     }
+    if let Some(history) = spec.history {
+        let mut mount = OsString::from("type=bind,source=");
+        mount.push(history.as_os_str());
+        mount.push(format!(",target={HISTORY_MOUNT},readonly"));
+        args.push("--mount".into());
+        args.push(mount);
+    }
     push(&mut args, &["--entrypoint", "/bin/sh"]);
     args.push(spec.image.as_str().into());
     push(&mut args, &["-c", BOOTSTRAP, "qmp"]);
@@ -181,6 +193,15 @@ mod tests {
         deps_archive: Option<&Path>,
         overlay: Option<&Path>,
     ) -> Vec<String> {
+        args_full(network, deps_archive, overlay, None)
+    }
+
+    fn args_full(
+        network: bool,
+        deps_archive: Option<&Path>,
+        overlay: Option<&Path>,
+        history: Option<&Path>,
+    ) -> Vec<String> {
         let image = ImageDigest::try_from(IMAGE.to_owned()).unwrap_or_else(|e| panic!("{e}"));
         let source = PathBuf::from("/data/snapshots/abc/tree");
         let argv = vec![
@@ -196,6 +217,7 @@ mod tests {
             component: "services/api",
             deps_archive,
             overlay,
+            history,
             argv: &argv,
             network,
             limits: ResourceLimits {
@@ -296,6 +318,18 @@ mod tests {
             "--mount",
             "type=bind,source=/data/deps/c/x.tar,target=/deps.tar,readonly"
         ));
+    }
+
+    #[test]
+    fn history_is_mounted_read_only_when_given() {
+        let a = args_full(false, None, None, Some(Path::new("/data/history/abc.git")));
+        assert!(has_pair(
+            &a,
+            "--mount",
+            "type=bind,source=/data/history/abc.git,target=/history,readonly"
+        ));
+        assert!(has_pair(&a, "--network", "none"));
+        assert!(!args(false).iter().any(|x| x.contains("target=/history")));
     }
 
     #[test]

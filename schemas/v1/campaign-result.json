@@ -779,6 +779,17 @@
           "description": "Secret potentiel : la règle et l'emplacement, jamais la valeur ni la ligne qui la porte.",
           "type": "object",
           "properties": {
+            "commit": {
+              "description": "Commit de l'historique qui a ajouté la ligne ; absent : fichier du commit qualifié.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitSha"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "secret"
@@ -965,12 +976,26 @@
           ]
         },
         {
-          "description": "Secrets recherchés dans les fichiers du commit qualifié seulement : l'historique Git\n(secrets supprimés depuis) n'est pas analysé.",
+          "description": "Secrets recherchés dans les fichiers du commit qualifié seulement : l'historique Git\n(secrets supprimés depuis) n'est pas analysé. Résultats antérieurs à l'analyse de\nl'historique seulement : n'est plus produite.",
           "type": "object",
           "properties": {
             "code": {
               "type": "string",
               "const": "secret_history_not_scanned"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Historique Git superficiel (clone `--depth`) : les commits antérieurs à sa limite ne sont\npas analysés par la recherche de secrets.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "secret_history_shallow"
             }
           },
           "additionalProperties": false,

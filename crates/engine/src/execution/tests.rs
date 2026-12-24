@@ -65,7 +65,7 @@ const PASS: &str = r#"{"tool":"pytest","exit_code":0,"project_deps":"ok","tests"
 const FAIL: &str = r#"{"tool":"pytest","exit_code":1,"project_deps":"ok","tests":{"total":2,"failed":1,"errors":0,"skipped":0},"failures":[{"test":"tests.t::test_f02_ko","kind":"failure","message":"m"}],"passed":["tests.t::test_f01_ok"],"coverage":null}"#;
 const AUDIT: &str = r#"{"tool":"pip_audit","exit_code":0,"project_deps":"ok","dependencies":3,"skipped":0,"vulnerabilities":[],"vulnerabilities_total":0}"#;
 const BANDIT: &str = r#"{"tool":"bandit","exit_code":0,"issues":[],"issues_total":0,"errors":0}"#;
-const SECRETS: &str = r#"{"tool":"gitleaks","total":0}"#;
+const SECRETS: &str = r#"{"tool":"gitleaks","total":0,"history":"complete"}"#;
 
 type Reply = Result<(String, u64), HostError>;
 
@@ -302,7 +302,9 @@ async fn a_full_campaign_runs_by_priority_and_traces_requirements() {
         (secrets.status, secrets.evidence.len()),
         (ControlStatus::Conforme, 1)
     );
-    assert!(r.limits.contains(&Limit::SecretHistoryNotScanned));
+    // L'historique complet est lu : aucune limite sur l'historique.
+    assert!(!r.limits.contains(&Limit::SecretHistoryNotScanned));
+    assert!(!r.limits.contains(&Limit::SecretHistoryShallow));
     assert!(!r.budget.exhausted);
     // Priorité au risque : le contrôle en échec vient en tête.
     assert_eq!(r.controls[0].axis, Axis::Functional);

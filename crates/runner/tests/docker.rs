@@ -82,6 +82,7 @@ fn shell(script: &str) -> Step {
         argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
         network: false,
         deps: Deps::None,
+        history: false,
     }
 }
 
@@ -106,6 +107,7 @@ fn job<'a>(
         limits,
         deps_archive: None,
         overlay: None,
+        history: None,
     }
 }
 
@@ -523,5 +525,45 @@ fn failed_or_oversized_preparation_leaves_no_archive() {
         Err(RunnerError::ImageNotAllowed)
     ));
     assert!(!archive.exists(), "refus : archive precedente conservee");
+    assert_eq!(leftovers(campaign), "");
+}
+
+#[test]
+fn the_history_is_read_only_and_required_by_the_steps_that_ask_for_it() {
+    let Some(runner) = runner() else {
+        return;
+    };
+    let (_tmp, tree) = source();
+    let (_hist_tmp, history) = source();
+    let campaign = CampaignId(Uuid::new_v4());
+    let (image, root) = (image(), root());
+    let step = Step {
+        history: true,
+        ..shell("cat /history/hello.txt && touch /history/x 2>/dev/null && echo ECRIT; true")
+    };
+    // Demandé mais absent : refusé avant tout conteneur.
+    let refused = runner.run(&job(campaign, &image, &tree, &root, &step, limits(30)));
+    assert!(
+        matches!(refused, Err(RunnerError::Internal(_))),
+        "{refused:?}"
+    );
+    assert_eq!(leftovers(campaign), "");
+    // Fourni : monté en lecture seule.
+    let report = runner
+        .run(&Job {
+            history: Some(&history),
+            ..job(campaign, &image, &tree, &root, &step, limits(30))
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.stdout, "bonjour\n", "{report:?}");
+    // Non demandé : jamais monté, même fourni.
+    let plain = shell("test -e /history && echo PRESENT; true");
+    let report = runner
+        .run(&Job {
+            history: Some(&history),
+            ..job(campaign, &image, &tree, &root, &plain, limits(30))
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.stdout, "", "{report:?}");
     assert_eq!(leftovers(campaign), "");
 }
