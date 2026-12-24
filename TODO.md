@@ -20,8 +20,8 @@
 
 - [X] Recherche de secrets dans le dépôt qualifié (F06). Fusionnée (#31, CI verte ; aucune revue humaine indépendante). Décisions du propriétaire (2026-12-23) : gitleaks en conteneur, fichiers du commit seulement.
 - [X] Recherche de secrets dans l'historique Git du dépôt qualifié (demande du propriétaire du 2026-12-23). Fusionnée (#33, CI verte ; aucune revue humaine indépendante). Commits accessibles depuis le commit qualifié ; clone superficiel déclaré.
-- [X] Release v1.1.0 (demande du propriétaire du 2026-12-24) : ces trois ajouts. Version et CHANGELOG fusionnés (#37, CI verte ; aucune revue humaine indépendante) ; tag `v1.1.0` poussé sur le commit de fusion après CI verte de `main` ; release publiée par le workflow le 2026-12-24 (archive Linux x86_64 et `SHA256SUMS`).
 - [X] Recherche de secrets sur toutes les branches, branches distantes et étiquettes (demande du propriétaire du 2026-12-24). Fusionnée (#35, CI verte ; aucune revue humaine indépendante). Non fait : objets qu'aucun commit n'atteint.
+- [X] Release v1.1.0 (demande du propriétaire du 2026-12-24) : ces trois ajouts. Version et CHANGELOG fusionnés (#37, CI verte ; aucune revue humaine indépendante) ; tag `v1.1.0` poussé sur le commit de fusion après CI verte de `main` ; release publiée par le workflow le 2026-12-24 (archive Linux x86_64 et `SHA256SUMS`).
 
 Développement clos le 2026-12-24 à la demande du propriétaire : toutes les tâches cochées, aucune PR ouverte.
 
