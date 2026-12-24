@@ -859,40 +859,83 @@ fn has_object(history: &Path, oid: &str) -> bool {
         .success()
 }
 
+fn history_names(fx: &Fixture) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(fx.data.join("history"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|e| {
+            e.unwrap_or_else(|e| panic!("{e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
-fn history_holds_only_the_ancestry_read_only_and_leaves_the_source_untouched() {
+fn history_holds_every_branch_and_tag_read_only_and_leaves_the_source_untouched() {
     let fx = Fixture::new();
     let repo = fx.root.join("app");
     init_repo(&repo);
     let added = commit(&repo, &[("old.env", "ajoute puis supprime\n")], "a");
     git(&repo, &["rm", "-q", "old.env"]);
     let qualified = commit(&repo, &[("README.md", "qualifie\n")], "b");
-    git(&repo, &["tag", "v1"]);
+    git(&repo, &["tag", "-a", "v1", "-m", "v1"]);
     let later = commit(&repo, &[("README.md", "apres\n")], "c");
-    git(&repo, &["checkout", "-q", "-b", "other", &added]);
+    // Branche au nom de la ref interne d'un ancien format : aucune collision.
+    git(&repo, &["checkout", "-q", "-b", "qmp", &added]);
     let elsewhere = commit(&repo, &[("other.txt", "autre branche\n")], "d");
+    // Commit connu seulement d'une branche distante.
+    git(&repo, &["checkout", "-q", "-b", "tmp", &added]);
+    let remote_only = commit(&repo, &[("remote.txt", "branche distante\n")], "e");
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/feature", &remote_only],
+    );
+    // Commit qu'aucune ref n'atteint : jamais copié.
+    let dangling = commit(&repo, &[("dangling.txt", "perdu\n")], "f");
+    git(&repo, &["checkout", "-q", "main"]);
+    git(&repo, &["branch", "-q", "-D", "tmp"]);
+    // Étiquette posée sur un fichier.
+    let blob = git(&repo, &["rev-parse", &format!("{qualified}:README.md")]);
+    git(&repo, &["tag", "fichier", &blob]);
     let refs_before = git(&repo, &["for-each-ref"]);
 
     let ops = fx.ops();
     let history = ops
         .history(&local(&repo), &sha(&qualified))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(history, ops.history_dir(&sha(&qualified)));
-    // Ascendance du commit qualifié seulement, sous une ref unique.
-    assert_eq!(
-        in_history(&history, &["rev-list", "qmp"]),
-        format!("{qualified}\n{added}")
-    );
+    // Toutes les branches, branches distantes et étiquettes, plus le commit qualifié.
     assert_eq!(
         in_history(&history, &["for-each-ref", "--format=%(refname)"]),
-        "refs/heads/qmp"
+        [
+            "refs/heads/main",
+            "refs/heads/qmp",
+            "refs/qmp/qualified",
+            "refs/remotes/origin/feature",
+            "refs/tags/fichier",
+            "refs/tags/v1",
+        ]
+        .join("\n")
     );
     assert_eq!(
         in_history(&history, &["symbolic-ref", "HEAD"]),
-        "refs/heads/qmp"
+        "refs/qmp/qualified"
     );
-    assert!(!has_object(&history, &later), "commit posterieur copie");
-    assert!(!has_object(&history, &elsewhere), "autre branche copiee");
+    assert_eq!(
+        in_history(&history, &["rev-list", "HEAD"]),
+        format!("{qualified}\n{added}")
+    );
+    for (oid, what) in [
+        (&later, "commit posterieur"),
+        (&elsewhere, "autre branche"),
+        (&remote_only, "branche distante"),
+        (&blob, "fichier etiquete"),
+    ] {
+        assert!(has_object(&history, oid), "{what} absent");
+    }
+    assert!(!has_object(&history, &dangling), "commit sans ref copie");
     assert!(!history.join("hooks").exists() && !history.join("shallow").exists());
     // Lecture seule pour tous, sans lien symbolique.
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
@@ -904,21 +947,26 @@ fn history_holds_only_the_ancestry_read_only_and_leaves_the_source_untouched() {
     assert!(dirs.iter().all(|m| *m == 0o555), "{dirs:?}");
     // Dépôt source intact.
     assert_eq!(git(&repo, &["for-each-ref"]), refs_before);
-    // Idempotent ; aucun dossier temporaire laissé.
+    // Mêmes refs : même historique ; aucun dossier temporaire laissé.
     let again = ops
         .history(&local(&repo), &sha(&qualified))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again, history);
-    let names: Vec<String> = fs::read_dir(fx.data.join("history"))
-        .unwrap_or_else(|e| panic!("{e}"))
-        .map(|e| {
-            e.unwrap_or_else(|e| panic!("{e}"))
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    assert_eq!(names, [format!("{qualified}.git")]);
+    let names = history_names(&fx);
+    assert_eq!(names.len(), 1);
+    assert!(names[0].starts_with(&format!("{qualified}-")));
+    assert_eq!(
+        Path::new(&names[0]).extension(),
+        Some(std::ffi::OsStr::new("git"))
+    );
+    // Une branche qui avance donne un nouvel historique ; l'ancien reste intact.
+    let moved = commit(&repo, &[("README.md", "encore\n")], "g");
+    let newer = ops
+        .history(&local(&repo), &sha(&qualified))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(newer, history);
+    assert!(has_object(&newer, &moved) && !has_object(&history, &moved));
+    assert_eq!(history_names(&fx).len(), 2);
     assert!(matches!(
         ops.history(&local(&repo), &sha(&"e".repeat(40))),
         Err(GitError::RefNotFound)
@@ -937,7 +985,7 @@ fn history_of_a_remote_repository_comes_from_its_mirror() {
     let history = ops
         .history(&source, &resolved)
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(in_history(&history, &["rev-list", "qmp"]), head);
+    assert_eq!(in_history(&history, &["rev-list", "HEAD"]), head);
 }
 
 #[test]
@@ -964,7 +1012,7 @@ fn a_shallow_source_gives_a_shallow_history() {
         .history(&local(&shallow), &sha(&head))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(history.join("shallow").is_file());
-    assert_eq!(in_history(&history, &["rev-list", "qmp"]), head);
+    assert_eq!(in_history(&history, &["rev-list", "HEAD"]), head);
 }
 
 #[test]

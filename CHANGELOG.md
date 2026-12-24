@@ -12,10 +12,11 @@
 - **Historique Git** dans la recherche de secrets : les commits accessibles depuis le commit qualifié sont analysés, et un secret supprimé depuis est retrouvé, avec le commit qui l'a ajouté (champ `commit` du constat, propriété `commit` en SARIF).
   - L'historique est préparé par la passerelle dans un dépôt nu à elle, en lecture seule ; le dépôt qualifié n'est que lu.
   - Le `.gitattributes` du dépôt ne peut pas masquer un ajout ; un composant choisi ne voit que son dossier, chemin avec espaces compris.
+  - Toutes les branches, branches distantes et étiquettes du dépôt sont analysées, à leur état au moment de la campagne : un secret resté sur une branche jamais fusionnée est retrouvé.
 
 ### Limites
 
-- Historique : seuls les commits accessibles depuis le commit qualifié, ni autres branches ni étiquettes. Un dépôt superficiel (clone `--depth`) donne un historique superficiel, déclaré par la limite `secret_history_shallow`.
+- Historique : un objet qu'aucun commit n'atteint (étiquette posée sur un fichier) n'est pas analysé, ni un commit qu'aucune ref n'atteint. Un dépôt superficiel (clone `--depth`) donne un historique superficiel, déclaré par la limite `secret_history_shallow`.
 - Un secret encore présent dans le commit qualifié apparaît deux fois : dans le fichier, puis dans le commit qui l'a ajouté.
 
 ## v1.0.0

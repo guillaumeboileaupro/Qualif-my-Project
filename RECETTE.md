@@ -64,7 +64,7 @@ Il refuse de démarrer si des conteneurs `qmp` existent : au démarrage, la pass
 - Claude Code et Codex ne sont jamais appelés (décision D1 non confirmée) ; seul Ollama local rend des avis, consultatifs.
 - Une exigence n'est reliée qu'aux tests dont le nom porte son identifiant. `npm test` et `cargo test` ne nomment pas leurs échecs : dans un dépôt qui en contient, une exigence au test réussi reste non vérifiée.
 - Robustesse : répétabilité seulement. Performances : mesures sans verdict, faute de seuil validé.
-- Secrets recherchés dans les fichiers du commit et dans son historique (commits accessibles depuis lui seulement) ; un clone superficiel est déclaré (`secret_history_shallow`). Un secret potentiel reste à confirmer par une personne.
+- Secrets recherchés dans les fichiers du commit et dans l'historique de toutes ses branches, branches distantes et étiquettes ; un clone superficiel est déclaré (`secret_history_shallow`). Un secret potentiel reste à confirmer par une personne.
 - cgroup v1 : un dépassement de mémoire peut s'afficher comme une fin en code 137, jamais comme un succès.
 - Le PDF ne couvre que l'alphabet latin occidental et n'est pas balisé pour les lecteurs d'écran.
 - Dépôt GitHub privé réel et `gh` réel non testés (dépôt nu servi en `file://`).

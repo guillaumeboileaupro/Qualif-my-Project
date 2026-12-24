@@ -19,6 +19,7 @@
 ## Après la V1
 
 - [X] Recherche de secrets dans le dépôt qualifié (F06). Fusionnée (#31, CI verte ; aucune revue humaine indépendante). Décisions du propriétaire (2026-12-23) : gitleaks en conteneur, fichiers du commit seulement.
-- [X] Recherche de secrets dans l'historique Git du dépôt qualifié (demande du propriétaire du 2026-12-23). Fusionnée (#33, CI verte ; aucune revue humaine indépendante). Commits accessibles depuis le commit qualifié ; clone superficiel déclaré. Non fait : autres branches et étiquettes.
+- [X] Recherche de secrets dans l'historique Git du dépôt qualifié (demande du propriétaire du 2026-12-23). Fusionnée (#33, CI verte ; aucune revue humaine indépendante). Commits accessibles depuis le commit qualifié ; clone superficiel déclaré.
+- [ ] Recherche de secrets sur toutes les branches, branches distantes et étiquettes (demande du propriétaire du 2026-12-24). PR en cours. Non fait : objets qu'aucun commit n'atteint.
 
 Chaque tâche exige les critères du DEV_PLAN.md, preuves de tests, CI verte, PR revue et fusionnée. Aucun item coché sur simple déclaration. Aucun seuil arbitraire de couverture. Les choix non validés restent ouverts.
