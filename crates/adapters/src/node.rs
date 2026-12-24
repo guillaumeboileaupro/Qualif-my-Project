@@ -258,6 +258,7 @@ fn npm_test(line: &str) -> Result<Observation, NotRunReason> {
         findings_total: u32::from(!findings.is_empty()),
         findings,
         skipped: 0,
+        history: None,
     })
 }
 
@@ -304,6 +305,7 @@ fn audit(line: &str) -> Result<Observation, NotRunReason> {
             .max(u32::try_from(findings.len()).unwrap_or(u32::MAX)),
         findings,
         skipped: 0,
+        history: None,
     })
 }
 

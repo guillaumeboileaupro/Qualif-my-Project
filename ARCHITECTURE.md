@@ -200,14 +200,17 @@ Implémenté en T09 :
 Ajouté après la V1 :
 - **Recherche de secrets (`crates/adapters/src/secrets.rs`)** : gitleaks 8.30.1, image officielle épinglée par le digest de son index (`zricethezav/gitleaks@sha256:c00b6bd0…`), ajoutée aux images autorisées de la passerelle.
   - Prévue avec l'axe sécurité, indépendamment des langages : un contrôle sur `.` (tout le dépôt), ou un par composant choisi si le périmètre en désigne. Son image figure au plan, sans langage.
-  - `secrets-gitleaks` (hors réseau, sans préparation) : `gitleaks dir .` dans la copie jetable du composant.
+  - `secrets-gitleaks` (hors réseau, sans préparation) : `gitleaks dir .` dans la copie jetable du composant, puis `gitleaks git` sur l'historique du commit qualifié.
+  - Historique : la passerelle prépare un dépôt nu à elle (`history/<sha>.git`, en cache comme les instantanés), par `git fetch` du seul SHA depuis le miroir ou le dépôt local, avec les durcissements des autres commandes Git (`protocol.allow=never` sauf `file`, `GIT_NO_LAZY_FETCH`, sans modèles donc sans crochets). Il ne contient que les commits accessibles depuis le SHA (ni autres branches, ni étiquettes) ; sa taille est bornée par celle de l'instantané ; il est scellé en lecture seule (fichiers 0444, dossiers 0555) et monté en lecture seule sur `/history`, pour la seule étape qui le demande (`Step::history`). Le dépôt source n'est que lu.
+  - Dans le conteneur, `GIT_DIR=/history` et une arborescence de travail vide hors de la copie : le `.gitattributes` du dépôt (`-diff`) ne peut pas masquer de différences (`--text` en plus). `diff.relative` limite l'historique au composant et rend des chemins relatifs à lui, sans passer son chemin par `--log-opts`, que gitleaks découpe aux espaces.
+  - Dépôt source superficiel : l'historique l'est aussi ; l'en-tête l'indique (`history: shallow`) et le résultat porte la limite `secret_history_shallow`.
   - Le dépôt ne règle pas son analyse :
     - les règles par défaut de la version figée sont imposées par `--config` ;
     - le `.gitleaksignore` à la racine analysée, lu par gitleaks quel que soit `--gitleaks-ignore-path`, est retiré de la copie ;
     - les commentaires `gitleaks:allow` sont ignorés.
-  - Un gabarit de rapport n'écrit que `[chemin, ligne, règle]`, trié et borné à 200 constats, après un en-tête portant le total. Ni la valeur, ni la ligne qui la porte, ni l'empreinte gitleaks (dérivée du secret) ne sortent du conteneur. Les journaux de l'outil sont expurgés (`--redact`) et réduits aux avertissements.
-  - Le constat `secret` du contrat n'a pas de champ pour une valeur : le schéma refuse tout champ en plus.
-  - Portée : les fichiers du commit qualifié. L'historique Git n'est pas analysé (limite `secret_history_not_scanned`).
+  - Un gabarit de rapport n'écrit que `[chemin, ligne, règle, commit]` (commit vide pour un fichier du commit qualifié) ; les constats de l'arbre puis ceux de l'historique, chacun trié, sont bornés à 200 après un en-tête portant le total et l'étendue de l'historique. Ni la valeur, ni la ligne qui la porte, ni l'empreinte gitleaks (dérivée du secret) ne sortent du conteneur. Les journaux de l'outil sont expurgés (`--redact`) et réduits aux avertissements.
+  - Le constat `secret` du contrat n'a pas de champ pour une valeur : le schéma refuse tout champ en plus. Son `commit`, facultatif, désigne le commit de l'historique qui a ajouté la ligne.
+  - Portée : les fichiers du commit qualifié et son historique. La limite `secret_history_not_scanned` n'est plus produite que pour une observation sans historique lu.
 
 Implémenté en T10 :
 - **Déroulé (`crates/engine/src/execution.rs`)** : le moteur exécute le plan approuvé, par la passerelle.

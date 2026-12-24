@@ -21,6 +21,7 @@ const LIMIT = {
   existing_tests_only: "Seuls les tests existants du dépôt sont exécutés.",
   no_secret_scan: "Aucune recherche de secrets dans le code.",
   secret_history_not_scanned: "Secrets recherchés dans les fichiers du commit seulement : l'historique Git n'est pas analysé.",
+  secret_history_shallow: "Historique Git superficiel : les commits antérieurs à sa limite ne sont pas analysés par la recherche de secrets.",
   robustness_repeat_only: "Robustesse limitée à la répétition des tests existants.",
   budget_exhausted: "Budget de temps épuisé : des étapes n'ont pas été exécutées.",
   dependencies_not_locked: "Dépendances sans verrou, versions non reproductibles",
@@ -121,7 +122,7 @@ function finding(a) {
   const f = a.finding;
   const title = f.kind === "test_failure" ? [raw(f.test), " : ", raw(f.message)]
     : f.kind === "vulnerability" ? [raw(`${f.package} ${f.version}`), " : ", raw(f.id), f.fix_versions.length ? [", corrigé en ", raw(f.fix_versions.join(", "))] : ", aucun correctif publié"]
-      : f.kind === "secret" ? [raw(`${f.path}:${f.line}`), " : secret potentiel (", raw(f.rule), "), valeur non reproduite"]
+      : f.kind === "secret" ? [raw(`${f.path}:${f.line}`), " : secret potentiel (", raw(f.rule), ")", f.commit ? [" ajouté par le commit ", raw(f.commit)] : "", ", valeur non reproduite"]
       : [raw(`${f.path}:${f.line}`), " : ", raw(`${f.rule}, ${f.message}`)];
   return [h("strong", null, name(RISK, a.risk)), `, ${name(CONFIRMATION, a.confirmation)} : `, title];
 }

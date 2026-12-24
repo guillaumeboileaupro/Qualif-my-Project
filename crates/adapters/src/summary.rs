@@ -21,6 +21,7 @@ pub(crate) fn step(script: &str, params: &[&str], network: bool, deps: Deps) -> 
         argv,
         network,
         deps,
+        history: false,
     }
 }
 

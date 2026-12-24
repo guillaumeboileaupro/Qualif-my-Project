@@ -1,6 +1,7 @@
 //! Observations normalisées d'un outil (T07) : ce que l'outil a rapporté, sans verdict. Le
 //! moteur (T10) les rattache aux exigences et en déduit les statuts de contrôle (F09).
 
+use qmp_domain::CommitSha;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +39,9 @@ pub struct Observation {
     pub findings_total: u32,
     /// Fichiers que l'outil n'a pas pu analyser, ou dépendances qu'il a ignorées.
     pub skipped: u32,
+    /// Historique Git analysé (recherche de secrets). Absent : historique non analysé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<HistoryScope>,
 }
 
 impl Observation {
@@ -55,8 +59,19 @@ impl Observation {
             findings: Vec::new(),
             findings_total: 0,
             skipped: 0,
+            history: None,
         }
     }
+}
+
+/// Étendue de l'historique Git analysé : les commits accessibles depuis le commit qualifié.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryScope {
+    /// Tout l'historique du commit qualifié.
+    Complete,
+    /// Dépôt source superficiel (clone `--depth`) : les commits antérieurs à sa limite manquent.
+    Shallow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -172,6 +187,9 @@ pub enum Finding {
         /// Chemin relatif au composant.
         path: String,
         line: u32,
+        /// Commit de l'historique qui a ajouté la ligne ; absent : fichier du commit qualifié.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<CommitSha>,
     },
 }
 

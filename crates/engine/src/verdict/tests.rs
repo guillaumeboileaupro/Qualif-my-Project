@@ -323,15 +323,24 @@ fn security_findings_are_judged_by_their_strength() {
 
 #[test]
 fn a_potential_secret_is_a_high_risk_to_confirm_never_a_clean_result() {
-    let secret = |path: &str, line| Finding::Secret {
+    let secret = |path: &str, line, commit: Option<&str>| Finding::Secret {
         rule: "github-pat".to_owned(),
         path: path.to_owned(),
         line,
+        commit: commit.map(|c| CommitSha::try_from(c.to_owned()).unwrap_or_else(|e| panic!("{e}"))),
     };
-    let found = Observation {
-        findings: vec![secret("conf.py", 2), secret("a.env", 1)],
-        findings_total: 2,
+    let scanned = |history| Observation {
+        history: Some(history),
         ..observation(Tool::Gitleaks)
+    };
+    // Un secret supprimé depuis, retrouvé dans l'historique, compte comme les autres.
+    let found = Observation {
+        findings: vec![
+            secret("conf.py", 2, None),
+            secret("a.env", 1, Some(&"b".repeat(40))),
+        ],
+        findings_total: 2,
+        ..scanned(HistoryScope::Complete)
     };
     let r = judge(vec![(Tool::Gitleaks, runs(found, None))], &[]);
     assert_eq!(
@@ -345,17 +354,34 @@ fn a_potential_secret_is_a_high_risk_to_confirm_never_a_clean_result() {
             .iter()
             .all(|a| a.risk == Risk::High && a.confirmation == Confirmation::Unconfirmed)
     );
-    assert!(r.limits.contains(&Limit::SecretHistoryNotScanned));
-    assert!(!r.limits.contains(&Limit::NoSecretScan));
+    for limit in [
+        Limit::NoSecretScan,
+        Limit::SecretHistoryNotScanned,
+        Limit::SecretHistoryShallow,
+    ] {
+        assert!(!r.limits.contains(&limit), "{limit:?}");
+    }
 
     let clean = judge(
-        vec![(Tool::Gitleaks, runs(observation(Tool::Gitleaks), None))],
+        vec![(Tool::Gitleaks, runs(scanned(HistoryScope::Complete), None))],
         &[],
     );
     assert_eq!(
         verdict(&clean, Axis::Security, Tool::Gitleaks),
         (ControlStatus::Conforme, VerdictReason::NoAnomaly)
     );
+    // Historique superficiel ou non lu : déclaré, jamais tu.
+    let shallow = judge(
+        vec![(Tool::Gitleaks, runs(scanned(HistoryScope::Shallow), None))],
+        &[],
+    );
+    assert!(shallow.limits.contains(&Limit::SecretHistoryShallow));
+    assert!(!shallow.limits.contains(&Limit::SecretHistoryNotScanned));
+    let unread = judge(
+        vec![(Tool::Gitleaks, runs(observation(Tool::Gitleaks), None))],
+        &[],
+    );
+    assert!(unread.limits.contains(&Limit::SecretHistoryNotScanned));
     // Outil non exécuté : jamais « aucun secret ».
     let failed = Observation::not_run(Tool::Gitleaks, NotRunReason::InvalidOutput);
     let r = judge(vec![(Tool::Gitleaks, runs(failed, None))], &[]);
@@ -465,7 +491,6 @@ fn limits_are_always_published() {
     for limit in [
         Limit::NotACertification,
         Limit::ExistingTestsOnly,
-        Limit::SecretHistoryNotScanned,
         Limit::RobustnessRepeatOnly,
         Limit::NoRequirement,
         Limit::DependenciesNotLocked {

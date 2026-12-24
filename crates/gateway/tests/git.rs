@@ -806,3 +806,225 @@ fn cached_snapshot_is_only_served_for_a_repository_containing_the_sha() {
     // Le dépôt A obtient toujours son instantané.
     assert!(ops.snapshot(&local(&a), &sha(&head)).is_ok());
 }
+
+// --- Historique pour la recherche de secrets ---
+
+/// Modes des entrées d'un dossier, récursivement : (fichiers, dossiers).
+fn modes(dir: &Path, files: &mut Vec<u32>, dirs: &mut Vec<u32>) {
+    dirs.push(
+        fs::metadata(dir)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions()
+            .mode()
+            & 0o7777,
+    );
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{e}")) {
+        let entry = entry.unwrap_or_else(|e| panic!("{e}"));
+        let kind = entry.file_type().unwrap_or_else(|e| panic!("{e}"));
+        assert!(!kind.is_symlink(), "{}", entry.path().display());
+        if kind.is_dir() {
+            modes(&entry.path(), files, dirs);
+        } else {
+            files.push(
+                entry
+                    .metadata()
+                    .unwrap_or_else(|e| panic!("{e}"))
+                    .permissions()
+                    .mode()
+                    & 0o7777,
+            );
+        }
+    }
+}
+
+fn in_history(history: &Path, args: &[&str]) -> String {
+    let dir = history.to_str().unwrap_or("");
+    let mut all = vec!["--git-dir", dir];
+    all.extend(args);
+    git(history.parent().unwrap_or(history), &all)
+}
+
+fn has_object(history: &Path, oid: &str) -> bool {
+    Command::new("git")
+        .args([
+            "--git-dir",
+            history.to_str().unwrap_or(""),
+            "cat-file",
+            "-e",
+            oid,
+        ])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .success()
+}
+
+#[test]
+fn history_holds_only_the_ancestry_read_only_and_leaves_the_source_untouched() {
+    let fx = Fixture::new();
+    let repo = fx.root.join("app");
+    init_repo(&repo);
+    let added = commit(&repo, &[("old.env", "ajoute puis supprime\n")], "a");
+    git(&repo, &["rm", "-q", "old.env"]);
+    let qualified = commit(&repo, &[("README.md", "qualifie\n")], "b");
+    git(&repo, &["tag", "v1"]);
+    let later = commit(&repo, &[("README.md", "apres\n")], "c");
+    git(&repo, &["checkout", "-q", "-b", "other", &added]);
+    let elsewhere = commit(&repo, &[("other.txt", "autre branche\n")], "d");
+    let refs_before = git(&repo, &["for-each-ref"]);
+
+    let ops = fx.ops();
+    let history = ops
+        .history(&local(&repo), &sha(&qualified))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(history, ops.history_dir(&sha(&qualified)));
+    // Ascendance du commit qualifié seulement, sous une ref unique.
+    assert_eq!(
+        in_history(&history, &["rev-list", "qmp"]),
+        format!("{qualified}\n{added}")
+    );
+    assert_eq!(
+        in_history(&history, &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/qmp"
+    );
+    assert_eq!(
+        in_history(&history, &["symbolic-ref", "HEAD"]),
+        "refs/heads/qmp"
+    );
+    assert!(!has_object(&history, &later), "commit posterieur copie");
+    assert!(!has_object(&history, &elsewhere), "autre branche copiee");
+    assert!(!history.join("hooks").exists() && !history.join("shallow").exists());
+    // Lecture seule pour tous, sans lien symbolique.
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    modes(&history, &mut files, &mut dirs);
+    assert!(
+        !files.is_empty() && files.iter().all(|m| *m == 0o444),
+        "{files:?}"
+    );
+    assert!(dirs.iter().all(|m| *m == 0o555), "{dirs:?}");
+    // Dépôt source intact.
+    assert_eq!(git(&repo, &["for-each-ref"]), refs_before);
+    // Idempotent ; aucun dossier temporaire laissé.
+    let again = ops
+        .history(&local(&repo), &sha(&qualified))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(again, history);
+    let names: Vec<String> = fs::read_dir(fx.data.join("history"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|e| {
+            e.unwrap_or_else(|e| panic!("{e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(names, [format!("{qualified}.git")]);
+    assert!(matches!(
+        ops.history(&local(&repo), &sha(&"e".repeat(40))),
+        Err(GitError::RefNotFound)
+    ));
+}
+
+#[test]
+fn history_of_a_remote_repository_comes_from_its_mirror() {
+    let fx = Fixture::new();
+    let (_, head) = fx.remote_repo(&[("README.md", "distant\n")]);
+    let ops = fx.ops();
+    let source = github("owner/repo");
+    let (resolved, _) = ops
+        .resolve(&source, &git_ref("main"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let history = ops
+        .history(&source, &resolved)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(in_history(&history, &["rev-list", "qmp"]), head);
+}
+
+#[test]
+fn a_shallow_source_gives_a_shallow_history() {
+    let fx = Fixture::new();
+    let repo = fx.root.join("app");
+    init_repo(&repo);
+    commit(&repo, &[("a", "1\n")], "a");
+    let head = commit(&repo, &[("a", "2\n")], "b");
+    let shallow = fx.root.join("shallow");
+    git(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &format!("file://{}", repo.display()),
+            shallow.to_str().unwrap_or(""),
+        ],
+    );
+    let history = fx
+        .ops()
+        .history(&local(&shallow), &sha(&head))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(history.join("shallow").is_file());
+    assert_eq!(in_history(&history, &["rev-list", "qmp"]), head);
+}
+
+#[test]
+fn history_over_the_size_limit_leaves_nothing_behind() {
+    let fx = Fixture::new();
+    let repo = fx.root.join("app");
+    init_repo(&repo);
+    let head = commit(&repo, &[("a", "contenu\n")], "a");
+    let mut cfg = fx.config();
+    cfg.max_total_bytes = 1;
+    let ops = GitOps::new(cfg).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        ops.history(&local(&repo), &sha(&head)),
+        Err(GitError::TooLarge)
+    ));
+    let left: Vec<_> = fs::read_dir(fx.data.join("history"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .collect();
+    assert!(left.is_empty(), "historique partiel laisse sur disque");
+}
+
+#[test]
+fn history_of_a_promisor_repository_never_triggers_a_transport_command() {
+    let fx = Fixture::new();
+    let (_, head) = fx.remote_repo(&[("SPEC.md", "contenu\n")]);
+    let bare = fx.remote.join("owner/repo.git");
+    git(&bare, &["config", "uploadpack.allowfilter", "true"]);
+    let part = fx.root.join("partiel");
+    git(
+        &fx.root,
+        &[
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--filter=blob:none",
+            &format!("file://{}", bare.display()),
+            part.to_str().unwrap_or(""),
+        ],
+    );
+    let marker = fx.remote.join("pwned");
+    git(
+        &part,
+        &["remote", "set-url", "origin", "ssh://example.invalid/r"],
+    );
+    git(
+        &part,
+        &[
+            "config",
+            "core.sshCommand",
+            &format!("touch {}", marker.display()),
+        ],
+    );
+    let result = fx.ops().history(&local(&part), &sha(&head));
+    assert!(
+        result.is_err(),
+        "blob absent : l'historique ne peut pas aboutir"
+    );
+    assert!(!marker.exists(), "commande de transport du depot executee");
+    let left: Vec<_> = fs::read_dir(fx.data.join("history"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .collect();
+    assert!(left.is_empty());
+}

@@ -47,6 +47,30 @@ const POLL: Duration = Duration::from_millis(50);
 /// Attente maximale de l'indicateur `OOMKilled` après une fin par SIGKILL.
 const OOM_SETTLE: Duration = Duration::from_secs(3);
 
+/// Vérifie les chemins à monter ; rend l'historique à monter, exigé par une étape
+/// [`Step::history`] et ignoré pour les autres.
+fn mountable<'a>(job: &Job<'a>) -> Result<Option<&'a Path>, RunnerError> {
+    if !args::mountable(job.source) || !job.source.is_dir() {
+        return Err(RunnerError::Internal("source non montable".to_owned()));
+    }
+    if job.deps_archive.is_some_and(|a| !args::mountable(a)) {
+        return Err(RunnerError::Internal("archive non montable".to_owned()));
+    }
+    if job
+        .overlay
+        .is_some_and(|o| !args::mountable(o) || !o.is_dir())
+    {
+        return Err(RunnerError::Internal("complement non montable".to_owned()));
+    }
+    if !job.step.history {
+        return Ok(None);
+    }
+    match job.history {
+        Some(h) if args::mountable(h) && h.is_dir() => Ok(Some(h)),
+        _ => Err(RunnerError::Internal("historique non montable".to_owned())),
+    }
+}
+
 /// Étape du registre figé : la commande exécutée dans le conteneur et son accès réseau.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -54,6 +78,8 @@ pub struct Step {
     /// Étape de préparation (téléchargements approuvés) : réseau ouvert.
     pub network: bool,
     pub deps: Deps,
+    /// Reçoit l'historique Git du commit qualifié, en lecture seule ([`args::HISTORY_MOUNT`]).
+    pub history: bool,
 }
 
 /// Rôle d'une étape vis-à-vis des dépendances préparées.
@@ -82,6 +108,9 @@ pub struct Job<'a> {
     pub deps_archive: Option<&'a Path>,
     /// Dossier des fichiers complémentaires sur l'hôte, copiés sur la copie de travail.
     pub overlay: Option<&'a Path>,
+    /// Historique Git (dépôt nu) sur l'hôte : exigé par une étape [`Step::history`], ignoré
+    /// par les autres.
+    pub history: Option<&'a Path>,
 }
 
 /// Registre figé des étapes. Construit par le code (adaptateurs T07-T09), jamais par une requête.
@@ -431,18 +460,7 @@ impl Runner {
             }
         }
         self.check_image(job.image)?;
-        if !args::mountable(job.source) || !job.source.is_dir() {
-            return Err(RunnerError::Internal("source non montable".to_owned()));
-        }
-        if job.deps_archive.is_some_and(|a| !args::mountable(a)) {
-            return Err(RunnerError::Internal("archive non montable".to_owned()));
-        }
-        if job
-            .overlay
-            .is_some_and(|o| !args::mountable(o) || !o.is_dir())
-        {
-            return Err(RunnerError::Internal("complement non montable".to_owned()));
-        }
+        let history = mountable(job)?;
         if !self.image_present(job.image)? {
             return Err(RunnerError::ImageUnavailable);
         }
@@ -476,6 +494,7 @@ impl Runner {
             component: job.component.as_str(),
             deps_archive: mounted,
             overlay: job.overlay,
+            history,
             argv: &step.argv,
             network: step.network,
             limits,

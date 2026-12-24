@@ -65,7 +65,9 @@ fn result(plan: &CampaignPlan, c: &ControlResult, tool: Tool, a: &Anomaly) -> Op
         Finding::CodeIssue {
             rule, path, line, ..
         }
-        | Finding::Secret { rule, path, line } => {
+        | Finding::Secret {
+            rule, path, line, ..
+        } => {
             let file = uri(&in_repository(&c.component, path));
             let mut physical = json!({"artifactLocation": {"uri": file}});
             // SARIF compte les lignes à partir de 1.
@@ -89,12 +91,22 @@ fn result(plan: &CampaignPlan, c: &ControlResult, tool: Tool, a: &Anomaly) -> Op
         .map(|l| json!({"physicalLocation": l}))
         .into_iter()
         .collect();
+    let mut properties = json!({"confirmation": a.confirmation, "control": c.id});
+    // Secret de l'historique : l'emplacement est celui du commit qui l'a ajouté, pas forcément
+    // un fichier du commit qualifié.
+    if let Finding::Secret {
+        commit: Some(commit),
+        ..
+    } = &a.finding
+    {
+        properties["commit"] = json!(commit);
+    }
     Some(json!({
         "ruleId": text::clean(rule),
         "level": level,
         "message": {"text": text::clean(&text::finding(&a.finding))},
         "locations": locations,
-        "properties": {"confirmation": a.confirmation, "control": c.id},
+        "properties": properties,
     }))
 }
 

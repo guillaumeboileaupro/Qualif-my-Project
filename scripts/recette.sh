@@ -119,8 +119,14 @@ cat > "$REPO/SPECIFICATIONS.md" <<'EOF'
 - F02 : dire si un entier est pair
 - F03 : diviser deux entiers
 EOF
+# Second secret factice, ajouté par un premier commit puis supprimé : seul l'historique le garde.
+OLD_SECRET="AKIA$(printf '%s' QWERTYUIOPASDFGH)"
+printf 'AWS=%s\n' "$OLD_SECRET" > "$REPO/tools/old.env"
 git -C "$REPO" init -q -b main
 git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid add -A
+git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit -q -m "ancien"
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" rm -q tools/old.env
 git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit -q -m "mixte"
 
 # --- Services ----------------------------------------------------------------------------------
@@ -230,9 +236,10 @@ state=$(qmp --json status "$CAMPAIGN" --wait | field "['state']")
 
 # --- Résultats : statuts, traçabilité, limites -------------------------------------------------
 qmp --json results "$CAMPAIGN" > "$W/result.json"
-python3 -I - "$W/result.json" <<'EOF' || fail "resultats inattendus"
+python3 -I - "$W/result.json" "$FIRST" <<'EOF' || fail "resultats inattendus"
 import json, sys
 r = json.load(open(sys.argv[1]))
+first = sys.argv[2]
 req = {q["id"]: (q["status"], q["reason"]["code"]) for q in r["requirements"]}
 # F01 a un test lié réussi, mais `npm test` ne nomme pas ses échecs : l'un d'eux pourrait porter
 # F01. L'exigence reste donc non vérifiée (limite `tests_not_named`).
@@ -258,17 +265,24 @@ for c in r["controls"]:
         assert c["evidence"], c
 has(".", "security", "gitleaks", "non_verifie")
 secrets = [c for c in r["controls"] if c.get("tool") == "gitleaks"]
-assert [a["finding"] for a in secrets[0]["anomalies"]] == [{"kind": "secret",
-    "rule": "stripe-access-token", "path": "tools/deploy.env", "line": 1}], secrets
-assert secrets[0]["anomalies"][0]["risk"] == "high", secrets
+# Le fichier du commit qualifié, puis les ajouts retrouvés dans l'historique, dont le secret
+# supprimé depuis.
+secret = lambda path, rule, **c: {"kind": "secret", "rule": rule, "path": path, "line": 1, **c}
+assert [a["finding"] for a in secrets[0]["anomalies"]] == [
+    secret("tools/deploy.env", "stripe-access-token"),
+    secret("tools/deploy.env", "stripe-access-token", commit=first),
+    secret("tools/old.env", "aws-access-token", commit=first),
+], secrets
+assert all(a["risk"] == "high" for a in secrets[0]["anomalies"]), secrets
 limits = {l["code"] for l in r["limits"]}
-for code in ("not_a_certification", "technology_not_verified", "tests_not_named",
-             "secret_history_not_scanned"):
+for code in ("not_a_certification", "technology_not_verified", "tests_not_named"):
     assert code in limits, (code, limits)
+for code in ("secret_history_not_scanned", "secret_history_shallow"):
+    assert code not in limits, (code, limits)
 assert [u["language"] for u in r["unverified"]] == ["go"], r["unverified"]
 print(f"    {len(r['controls'])} controles, {len(r['requirements'])} exigences")
 EOF
-ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, secret factice localise, F02 en echec, F01 et F03 non verifiees, Go signale"
+ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, secrets factices localises (arbre et historique), F02 en echec, F01 et F03 non verifiees, Go signale"
 
 # --- Export, vérification, purge ---------------------------------------------------------------
 qmp export "$CAMPAIGN" --output "$W/campagne.zip" >/dev/null
@@ -283,7 +297,9 @@ for file in report.html report.json report.pdf junit.xml report.sarif; do
   [ -s "$W/extrait/$file" ] || fail "$file absent de l'archive"
 done
 if grep -rqF "$TOKEN" "$W/extrait"; then fail "jeton dans l'archive"; fi
-if grep -rqF "${SECRET#sk_live_}" "$W/extrait"; then fail "secret du depot dans l'archive"; fi
+for value in "${SECRET#sk_live_}" "${OLD_SECRET#AKIA}"; do
+  if grep -rqF "$value" "$W/extrait"; then fail "secret du depot dans l'archive"; fi
+done
 if grep -rq "PRIVATE KEY" "$W/extrait"; then fail "cle privee dans l'archive"; fi
 ok "archive exportee et verifiee : qmp (cle publique), sha256sum, OpenSSL ; cinq rapports"
 qmp purge "$CAMPAIGN" "$W/campagne.zip" >/dev/null

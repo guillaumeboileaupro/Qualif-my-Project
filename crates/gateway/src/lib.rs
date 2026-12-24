@@ -219,10 +219,16 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 message: "etape absente du registre".to_owned(),
                 detail: None,
             })?;
-            // L'instantané est validé pour ce dépôt (et créé au besoin) avant d'être monté.
-            let tree = gateway.git(|ops| {
+            // L'instantané (et l'historique, pour l'étape qui le demande) est validé pour ce
+            // dépôt, et créé au besoin, avant d'être monté.
+            let (tree, history) = gateway.git(|ops| {
                 ops.snapshot(source, commit_sha)?;
-                Ok(ops.snapshot_dir(commit_sha).join("tree"))
+                let history = if step.history {
+                    Some(ops.history(source, commit_sha)?)
+                } else {
+                    None
+                };
+                Ok((ops.snapshot_dir(commit_sha).join("tree"), history))
             })?;
             component_dir(&tree, component)?;
             overlay::check(&tree, component, patch, overlay)?;
@@ -252,6 +258,7 @@ fn execute(gateway: &Gateway, operation: &GatewayOperation) -> Result<GatewayRes
                 limits: *limits,
                 deps_archive: deps_archive.as_deref(),
                 overlay: overlay.as_ref().map(overlay::OverlayDir::path),
+                history: history.as_deref(),
             })?;
             Ok(GatewayResult::RunnerFinished { report })
         }

@@ -16,8 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use qmp_contracts::{
     api::CampaignId,
     gateway::{ArtifactRef, GatewayErrorCode},
-    observation::{FailureKind, Finding, Level, NotRunReason, Observation, ToolOutcome},
-    plan::{CampaignPlan, ComponentRoot, PlannedControl, PlannedStatus, Tool},
+    observation::{
+        FailureKind, Finding, HistoryScope, Level, NotRunReason, Observation, ToolOutcome,
+    },
+    plan::{CampaignPlan, ComponentRoot, PlannedControl, Tool},
     result::{
         Anomaly, BudgetUse, CampaignResult, Confirmation, ControlResult, Limit, RequirementResult,
         Risk, RunMeasure, StatusCounts, Trace, TracedOutcome, VerdictReason,
@@ -665,12 +667,25 @@ fn limits(input: &Assessment<'_>) -> Vec<Limit> {
     } else if plan.axes.contains(&Axis::Functional) {
         out.push(Limit::ExistingTestsOnly);
     }
-    if plan
-        .controls
+    // Historique effectivement lu par chaque recherche de secrets aboutie.
+    let histories: Vec<Option<HistoryScope>> = input
+        .runs
         .iter()
-        .any(|c| c.tool == Some(Tool::Gitleaks) && c.status == PlannedStatus::Planned)
-    {
+        .filter(|((_, tool), _)| *tool == Tool::Gitleaks)
+        .filter_map(|(_, r)| match &r.first {
+            Attempt::Observed { observation, .. }
+                if observation.outcome == ToolOutcome::Completed =>
+            {
+                Some(observation.history)
+            }
+            _ => None,
+        })
+        .collect();
+    if histories.contains(&None) {
         out.push(Limit::SecretHistoryNotScanned);
+    }
+    if histories.contains(&Some(HistoryScope::Shallow)) {
+        out.push(Limit::SecretHistoryShallow);
     }
     if plan.axes.contains(&Axis::Robustness) {
         out.push(Limit::RobustnessRepeatOnly);

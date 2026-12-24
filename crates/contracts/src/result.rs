@@ -202,8 +202,12 @@ pub enum Limit {
     /// seulement : n'est plus produite.
     NoSecretScan,
     /// Secrets recherchés dans les fichiers du commit qualifié seulement : l'historique Git
-    /// (secrets supprimés depuis) n'est pas analysé.
+    /// (secrets supprimés depuis) n'est pas analysé. Résultats antérieurs à l'analyse de
+    /// l'historique seulement : n'est plus produite.
     SecretHistoryNotScanned,
+    /// Historique Git superficiel (clone `--depth`) : les commits antérieurs à sa limite ne sont
+    /// pas analysés par la recherche de secrets.
+    SecretHistoryShallow,
     /// Robustesse limitée à la répétition des tests existants.
     RobustnessRepeatOnly,
     /// Budget de temps épuisé : des étapes n'ont pas été exécutées.
