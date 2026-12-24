@@ -128,6 +128,13 @@ git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit
 FIRST=$(git -C "$REPO" rev-parse HEAD)
 git -C "$REPO" rm -q tools/old.env
 git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit -q -m "mixte"
+# Troisième, sur une branche jamais fusionnée : la recherche couvre toutes les branches.
+git -C "$REPO" checkout -q -b experimental
+printf 'STRIPE=%s\n' "$SECRET" > "$REPO/tools/branch.env"
+git -C "$REPO" add tools/branch.env
+git -C "$REPO" -c user.name=recette -c user.email=recette@example.invalid commit -q -m "branche"
+BRANCH=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" checkout -q main
 
 # --- Services ----------------------------------------------------------------------------------
 # Même disposition que l'installation : le socket dans le dossier de données du serveur.
@@ -236,10 +243,10 @@ state=$(qmp --json status "$CAMPAIGN" --wait | field "['state']")
 
 # --- Résultats : statuts, traçabilité, limites -------------------------------------------------
 qmp --json results "$CAMPAIGN" > "$W/result.json"
-python3 -I - "$W/result.json" "$FIRST" <<'EOF' || fail "resultats inattendus"
+python3 -I - "$W/result.json" "$FIRST" "$BRANCH" <<'EOF' || fail "resultats inattendus"
 import json, sys
 r = json.load(open(sys.argv[1]))
-first = sys.argv[2]
+first, branch = sys.argv[2], sys.argv[3]
 req = {q["id"]: (q["status"], q["reason"]["code"]) for q in r["requirements"]}
 # F01 a un test lié réussi, mais `npm test` ne nomme pas ses échecs : l'un d'eux pourrait porter
 # F01. L'exigence reste donc non vérifiée (limite `tests_not_named`).
@@ -266,10 +273,11 @@ for c in r["controls"]:
 has(".", "security", "gitleaks", "non_verifie")
 secrets = [c for c in r["controls"] if c.get("tool") == "gitleaks"]
 # Le fichier du commit qualifié, puis les ajouts retrouvés dans l'historique, dont le secret
-# supprimé depuis.
+# supprimé depuis et celui de la branche jamais fusionnée.
 secret = lambda path, rule, **c: {"kind": "secret", "rule": rule, "path": path, "line": 1, **c}
 assert [a["finding"] for a in secrets[0]["anomalies"]] == [
     secret("tools/deploy.env", "stripe-access-token"),
+    secret("tools/branch.env", "stripe-access-token", commit=branch),
     secret("tools/deploy.env", "stripe-access-token", commit=first),
     secret("tools/old.env", "aws-access-token", commit=first),
 ], secrets
@@ -282,7 +290,7 @@ for code in ("secret_history_not_scanned", "secret_history_shallow"):
 assert [u["language"] for u in r["unverified"]] == ["go"], r["unverified"]
 print(f"    {len(r['controls'])} controles, {len(r['requirements'])} exigences")
 EOF
-ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, secrets factices localises (arbre et historique), F02 en echec, F01 et F03 non verifiees, Go signale"
+ok "statuts, tracabilite et limites attendus, sans IA : anomalies connues des trois composants, secrets factices localises (arbre, historique et autre branche), F02 en echec, F01 et F03 non verifiees, Go signale"
 
 # --- Export, vérification, purge ---------------------------------------------------------------
 qmp export "$CAMPAIGN" --output "$W/campagne.zip" >/dev/null

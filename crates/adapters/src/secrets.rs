@@ -9,10 +9,12 @@
 //! - Seuls la règle, le chemin et la ligne sortent du conteneur, par un gabarit de rapport : ni la
 //!   valeur, ni la ligne qui la porte, ni l'empreinte gitleaks (dérivée du secret) ne sont écrites.
 //!   Les journaux de l'outil sont expurgés (`--redact`) et réduits aux avertissements.
-//! - Portée : les fichiers du commit qualifié (`gitleaks dir`), puis les commits accessibles depuis
-//!   lui (`gitleaks git`), qui retrouvent les secrets supprimés depuis. L'historique est un dépôt
-//!   nu préparé par la passerelle et monté en lecture seule ; il ne contient ni autres branches ni
-//!   étiquettes. Un dépôt source superficiel donne un historique superficiel, déclaré.
+//! - Portée : les fichiers du commit qualifié (`gitleaks dir`), puis l'historique (`gitleaks git
+//!   --all`) : les commits accessibles depuis le commit qualifié et depuis toutes les branches,
+//!   branches distantes et étiquettes du dépôt, qui retrouvent les secrets supprimés depuis ou
+//!   restés sur une autre branche. L'historique est un dépôt nu préparé par la passerelle et
+//!   monté en lecture seule. Un dépôt source superficiel donne un historique superficiel, déclaré.
+//!   Un objet qu'aucun commit n'atteint (étiquette posée sur un fichier) n'est pas analysé.
 //! - Historique d'un composant : `diff.relative` limite `git log` au dossier courant, et donne des
 //!   chemins relatifs au composant, sans que son chemin passe par `--log-opts` (que gitleaks
 //!   découpe aux espaces). L'arborescence de travail est un dossier vide, jamais la copie du
@@ -74,7 +76,7 @@ scope=complete
 [ ! -e /history/shallow ] || scope=shallow
 w=/tmp/qmp-worktree
 mkdir -p "$w/$QMP_COMPONENT" && cd "$w/$QMP_COMPONENT" || exit 20
-GIT_DIR=/history GIT_WORK_TREE="$w" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/history GIT_CONFIG_KEY_1=diff.relative GIT_CONFIG_VALUE_1=true gitleaks git . "$@" --log-opts='--full-history --text qmp' --report-path /tmp/qmp-history.out >&2 || fail
+GIT_DIR=/history GIT_WORK_TREE="$w" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/history GIT_CONFIG_KEY_1=diff.relative GIT_CONFIG_VALUE_1=true gitleaks git . "$@" --log-opts='--full-history --text --all' --report-path /tmp/qmp-history.out >&2 || fail
 total=$(cat /tmp/qmp-tree.out /tmp/qmp-history.out | wc -l | tr -d " ") || fail
 printf '{"tool":"gitleaks","total":%d,"history":"%s"}\n' "$total" "$scope"
 { LC_ALL=C sort /tmp/qmp-tree.out && LC_ALL=C sort /tmp/qmp-history.out; } | head -n 200

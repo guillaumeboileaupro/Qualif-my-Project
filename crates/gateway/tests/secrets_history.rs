@@ -374,3 +374,48 @@ fn a_shallow_clone_is_scanned_and_declared_shallow() {
         ]
     );
 }
+
+#[test]
+fn secrets_left_on_other_branches_and_tags_are_found() {
+    if !ready() {
+        return;
+    }
+    let env = env();
+    let repo = env.root.join("app");
+    let (first, qualified) = repository(&repo);
+    // Une branche qui n'a jamais été fusionnée.
+    git(&repo, &["checkout", "-q", "-b", "feature", &qualified]);
+    write(&repo, "app/branch.env", &format!("S={}\n", stripe()));
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "branche"]);
+    let branch = git(&repo, &["rev-parse", "HEAD"]);
+    // Un commit que seule une étiquette atteint.
+    git(&repo, &["checkout", "-q", "--detach", &qualified]);
+    write(&repo, "app/tagged.txt", &format!("{}\n", aws()));
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "etiquete"]);
+    let tagged = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["tag", "-a", "v0", "-m", "v0"]);
+    git(&repo, &["checkout", "-q", "main"]);
+
+    let (c, b, t) = (
+        Some(first.as_str()),
+        Some(branch.as_str()),
+        Some(tagged.as_str()),
+    );
+    let o = observe(&scan(&env, &repo, &qualified, "app"));
+    assert_eq!(o.history, Some(HistoryScope::Complete));
+    assert_eq!(
+        located(&o),
+        [
+            f(".env", 1, "github-pat", None),
+            f("settings.py", 2, "stripe-access-token", None),
+            f(".env", 1, "github-pat", c),
+            f("branch.env", 1, "stripe-access-token", b),
+            f("hidden.txt", 1, "github-pat", c),
+            f("old.py", 1, "stripe-access-token", c),
+            f("settings.py", 2, "stripe-access-token", c),
+            f("tagged.txt", 1, "aws-access-token", t),
+        ]
+    );
+}

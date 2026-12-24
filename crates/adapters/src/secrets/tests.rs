@@ -90,7 +90,7 @@ fn the_scan_runs_offline_without_preparation_and_with_fixed_settings() {
 fn the_history_is_read_without_letting_the_repository_shape_it() {
     // Le composant ne passe jamais par `--log-opts` (découpé aux espaces par gitleaks) :
     // `diff.relative` limite l'historique au dossier courant.
-    assert!(SCAN_SCRIPT.contains("--log-opts='--full-history --text qmp'"));
+    assert!(SCAN_SCRIPT.contains("--log-opts='--full-history --text --all'"));
     assert!(SCAN_SCRIPT.contains("GIT_CONFIG_KEY_1=diff.relative GIT_CONFIG_VALUE_1=true"));
     assert!(!SCAN_SCRIPT.contains("--log-opts=\"$"));
     // Arborescence de travail vide, hors de la copie du dépôt (son `.gitattributes` ne joue pas).

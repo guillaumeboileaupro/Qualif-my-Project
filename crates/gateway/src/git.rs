@@ -29,6 +29,9 @@ use sha2::{Digest, Sha256};
 
 use crate::process::{self, RunError, Running};
 
+/// Ref du commit qualifié dans un historique, hors des espaces de noms du dépôt source.
+pub const QUALIFIED_REF: &str = "refs/qmp/qualified";
+
 /// Configuration des opérations Git.
 #[derive(Debug, Clone)]
 pub struct GitConfig {
@@ -202,15 +205,6 @@ impl GitOps {
     #[must_use]
     pub fn snapshot_dir(&self, sha: &CommitSha) -> PathBuf {
         self.cfg.data_dir.join("snapshots").join(sha.as_str())
-    }
-
-    /// Historique Git d'un SHA : dépôt nu de la passerelle (ref `refs/heads/qmp`).
-    #[must_use]
-    pub fn history_dir(&self, sha: &CommitSha) -> PathBuf {
-        self.cfg
-            .data_dir
-            .join("history")
-            .join(format!("{}.git", sha.as_str()))
     }
 
     /// Commande Git sur un dépôt :
@@ -425,10 +419,14 @@ impl GitOps {
         Ok(repo)
     }
 
-    /// Historique d'un SHA, pour la recherche de secrets : dépôt nu propre à la passerelle,
-    /// réduit aux commits accessibles depuis ce SHA (ni autres branches, ni étiquettes), en
-    /// lecture seule ; idempotent (un historique existant est réutilisé).
+    /// Historique d'un SHA, pour la recherche de secrets : dépôt nu propre à la passerelle, en
+    /// lecture seule, qui reçoit le SHA (`refs/qmp/qualified`, pointé par `HEAD`) et toutes les
+    /// branches, branches distantes et étiquettes du dépôt source, à leur état du moment.
     ///
+    /// - Clé de cache : le SHA et la liste des refs (nom et objet). Un historique existant pour
+    ///   les mêmes refs est réutilisé ; une ref qui avance en donne un nouveau.
+    /// - Exactement les refs listées sont récupérées (`<objet>:<ref>` par `--stdin`) : aucune
+    ///   course entre la liste et la récupération.
     /// - Le dépôt source n'est que lu : aucune ref, aucun objet n'y est écrit.
     /// - Récupération locale seulement (`protocol.allow=never` sauf `file`), sans récupération
     ///   implicite (`GIT_NO_LAZY_FETCH`) ni modèles (`--template=`, donc aucun crochet).
@@ -436,11 +434,26 @@ impl GitOps {
     ///   déclare.
     ///
     /// # Errors
-    /// Voir [`GitError`] ; [`GitError::TooLarge`] au-delà de la taille maximale de l'instantané.
-    /// Aucun historique partiel ne subsiste en cas d'échec.
+    /// Voir [`GitError`] ; [`GitError::TooLarge`] au-delà de la taille maximale de l'instantané
+    /// ou du nombre maximal de fichiers en refs. Aucun historique partiel ne subsiste en cas
+    /// d'échec.
     pub fn history(&self, source: &ProjectSource, sha: &CommitSha) -> Result<PathBuf, GitError> {
         let repo = self.checked_repo(source, sha)?;
-        let final_dir = self.history_dir(sha);
+        let refs = self.refs(&repo)?;
+        let mut hasher = Sha256::new();
+        hasher.update(sha.as_str().as_bytes());
+        for (oid, name) in &refs {
+            hasher.update(b"\n");
+            hasher.update(oid.as_str().as_bytes());
+            hasher.update(b" ");
+            hasher.update(name.as_bytes());
+        }
+        let key = to_hex(&hasher.finalize());
+        let final_dir =
+            self.cfg
+                .data_dir
+                .join("history")
+                .join(format!("{}-{}.git", sha.as_str(), &key[..16]));
         if final_dir.join("HEAD").is_file() {
             return Ok(final_dir);
         }
@@ -449,7 +462,7 @@ impl GitOps {
             .data_dir
             .join("history")
             .join(format!(".tmp-{}", uuid::Uuid::new_v4()));
-        match self.write_history(&repo, sha, &tmp) {
+        match self.write_history(&repo, sha, &refs, &tmp) {
             Ok(()) => {
                 fs::rename(&tmp, &final_dir)?;
                 Ok(final_dir)
@@ -461,7 +474,52 @@ impl GitOps {
         }
     }
 
-    fn write_history(&self, source: &Repo, sha: &CommitSha, tmp: &Path) -> Result<(), GitError> {
+    /// Branches, branches distantes et étiquettes d'un dépôt : (objet, nom), triées par nom.
+    fn refs(&self, repo: &Repo) -> Result<Vec<(CommitSha, String)>, GitError> {
+        let out = self
+            .run_ok(
+                repo,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname) %(refname)",
+                    "refs/heads",
+                    "refs/remotes",
+                    "refs/tags",
+                ],
+            )?
+            .ok_or_else(|| GitError::Internal("refs".to_owned()))?;
+        let text = String::from_utf8(out).map_err(|_| GitError::Internal("refs".to_owned()))?;
+        let mut refs = Vec::new();
+        for line in text.lines() {
+            let (oid, name) = line
+                .split_once(' ')
+                .ok_or_else(|| GitError::Internal("refs".to_owned()))?;
+            // Nom validé par Git ; contrôlé quand même avant d'en faire une refspec.
+            if !name.starts_with("refs/")
+                || name
+                    .chars()
+                    .any(|c| c == ':' || c.is_whitespace() || c.is_control())
+            {
+                return Err(GitError::Internal("refs".to_owned()));
+            }
+            let oid = CommitSha::try_from(oid.to_owned())
+                .map_err(|_| GitError::Internal("refs".to_owned()))?;
+            refs.push((oid, name.to_owned()));
+        }
+        if refs.len() > self.cfg.max_files {
+            return Err(GitError::TooLarge);
+        }
+        refs.sort_by(|a, b| a.1.cmp(&b.1));
+        Ok(refs)
+    }
+
+    fn write_history(
+        &self,
+        source: &Repo,
+        sha: &CommitSha,
+        refs: &[(CommitSha, String)],
+        tmp: &Path,
+    ) -> Result<(), GitError> {
         let init = process::command(
             &self.cfg.git,
             [
@@ -485,7 +543,6 @@ impl GitOps {
             .git_dir
             .to_str()
             .ok_or_else(|| GitError::Internal("chemin du depot".to_owned()))?;
-        let refspec = format!("{}:refs/heads/qmp", sha.as_str());
         let mut fetch = self.git(
             &history,
             &[
@@ -497,18 +554,55 @@ impl GitOps {
                 "--no-write-fetch-head",
                 "--no-recurse-submodules",
                 "--update-shallow",
+                "--stdin",
                 from,
-                &refspec,
             ],
         );
         fetch.env("GIT_NO_LAZY_FETCH", "1");
-        let (status, _) = process::output(fetch, self.cfg.timeout, 1024 * 1024)?;
-        // `fetch` peut réussir en refusant la ref : seul le SHA obtenu fait foi.
-        if !status.success() || self.rev_parse(&history, "refs/heads/qmp")?.as_ref() != Some(sha) {
+        let mut running = Running::spawn(fetch, self.cfg.timeout, true)?;
+        let mut stdin = running
+            .stdin
+            .take()
+            .ok_or_else(|| GitError::Internal("stdin".to_owned()))?;
+        let specs: String = std::iter::once(format!("{}:{QUALIFIED_REF}\n", sha.as_str()))
+            .chain(
+                refs.iter()
+                    .map(|(oid, name)| format!("{}:{name}\n", oid.as_str())),
+            )
+            .collect();
+        let writer = std::thread::spawn(move || stdin.write_all(specs.as_bytes()));
+        let _ = std::io::copy(&mut running.stdout, &mut std::io::sink());
+        let written = writer
+            .join()
+            .map_err(|_| GitError::Internal("stdin".to_owned()))?;
+        let (status, _) = running.wait()?;
+        written?;
+        // `fetch` peut réussir en refusant une ref : seuls les objets obtenus font foi.
+        if !status.success() || self.rev_parse(&history, QUALIFIED_REF)?.as_ref() != Some(sha) {
             return Err(GitError::Internal("historique".to_owned()));
         }
+        let fetched = self
+            .run_ok(
+                &history,
+                &["for-each-ref", "--format=%(objectname) %(refname)"],
+            )?
+            .ok_or_else(|| GitError::Internal("historique".to_owned()))?;
+        let mut expected: Vec<String> = refs
+            .iter()
+            .map(|(oid, name)| format!("{} {name}", oid.as_str()))
+            .chain([format!("{} {QUALIFIED_REF}", sha.as_str())])
+            .collect();
+        expected.sort();
+        let mut got: Vec<String> = String::from_utf8_lossy(&fetched)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        got.sort();
+        if got != expected {
+            return Err(GitError::Internal("historique incomplet".to_owned()));
+        }
         if self
-            .run_ok(&history, &["symbolic-ref", "HEAD", "refs/heads/qmp"])?
+            .run_ok(&history, &["symbolic-ref", "HEAD", QUALIFIED_REF])?
             .is_none()
         {
             return Err(GitError::Internal("historique".to_owned()));

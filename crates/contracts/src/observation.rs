@@ -64,11 +64,12 @@ impl Observation {
     }
 }
 
-/// Étendue de l'historique Git analysé : les commits accessibles depuis le commit qualifié.
+/// Étendue de l'historique Git analysé : les commits atteints par le commit qualifié et par les
+/// branches, branches distantes et étiquettes du dépôt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryScope {
-    /// Tout l'historique du commit qualifié.
+    /// Tout cet historique.
     Complete,
     /// Dépôt source superficiel (clone `--depth`) : les commits antérieurs à sa limite manquent.
     Shallow,
