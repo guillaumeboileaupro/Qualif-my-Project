@@ -1,6 +1,8 @@
 # Changements
 
-## Non publié
+## v1.1.0
+
+Recherche de secrets dans le dépôt qualifié, son historique Git et toutes ses branches et étiquettes.
 
 ### Ajouts
 
@@ -18,6 +20,10 @@
 
 - Historique : un objet qu'aucun commit n'atteint (étiquette posée sur un fichier) n'est pas analysé, ni un commit qu'aucune ref n'atteint. Un dépôt superficiel (clone `--depth`) donne un historique superficiel, déclaré par la limite `secret_history_shallow`.
 - Un secret encore présent dans le commit qualifié apparaît deux fois : dans le fichier, puis dans le commit qui l'a ajouté.
+
+### Binaires
+
+Archive `qualif-my-project-v1.1.0-x86_64-linux.tar.gz` : `qmp`, `qmp-gateway` et `qmp-server` pour Linux x86_64 (glibc 2.34 ou plus récente), avec la licence, la documentation et les fichiers `deploy/`. Vérifier l'archive avec `sha256sum -c SHA256SUMS`. L'image Docker du serveur se construit depuis les sources : elle n'est pas publiée.
 
 ## v1.0.0
 
